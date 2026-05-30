@@ -1,0 +1,87 @@
+name: Docs
+
+# Builds the Sphinx documentation site and deploys the complete GitHub Pages
+# site. This is the ONLY workflow that deploys to GitHub Pages: it assembles the
+# whole site (the web flasher + firmware at the root, the docs under /docs/) into
+# a single artifact so the two never clobber each other. The slow xtensa firmware
+# build is NOT repeated here — the firmware is pulled from the latest GitHub
+# release, which is produced by release.yml.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - "web-flasher/**"
+      - "README.md"
+      - ".github/workflows/docs.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Allow only one concurrent Pages deployment; let in-progress deploys finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    name: Build & Deploy site
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install docs dependencies
+        run: pip install -r docs/requirements.txt
+
+      - name: Build docs
+        run: sphinx-build -W -b html docs _site/docs
+
+      - name: Add web flasher at the site root
+        run: cp web-flasher/index.html _site/index.html
+
+      - name: Add latest firmware + manifest for the flasher
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release download --pattern 'firmware-*.bin' --dir /tmp/fw 2>/dev/null; then
+            cp /tmp/fw/firmware-*.bin _site/firmware.bin
+            echo "Bundled firmware from the latest release."
+          else
+            echo "No release with a firmware-*.bin asset yet — the flasher will publish without firmware."
+          fi
+          cat > _site/manifest.json <<'EOF'
+          {
+            "name": "Offline Bitcoin ATM",
+            "builds": [
+              {
+                "chipFamily": "ESP32",
+                "parts": [
+                  { "path": "firmware.bin", "offset": 0 }
+                ]
+              }
+            ]
+          }
+          EOF
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
