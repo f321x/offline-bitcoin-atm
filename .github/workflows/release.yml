@@ -7,16 +7,11 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
   release:
     name: Build & Release
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,34 +57,13 @@ jobs:
             ```
 
             After flashing, the ATM starts a WiFi access point for initial configuration.
-            See the [README](https://github.com/${{ github.repository }}/blob/master/README.md) for full setup instructions.
+            See the [documentation](https://${{ github.repository_owner }}.github.io/offline-bitcoin-atm/docs/) for full setup instructions.
           files: |
             firmware-${{ github.ref_name }}.bin
             firmware-${{ github.ref_name }}.elf
 
-      - name: Prepare Pages directory
-        run: |
-          mkdir _site
-          cp web-flasher/index.html _site/
-          cp firmware-${{ github.ref_name }}.bin _site/firmware.bin
-          cat > _site/manifest.json << EOF
-          {
-            "name": "Offline Bitcoin ATM",
-            "version": "${{ github.ref_name }}",
-            "builds": [
-              {
-                "chipFamily": "ESP32",
-                "parts": [
-                  { "path": "firmware.bin", "offset": 0 }
-                ]
-              }
-            ]
-          }
-          EOF
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      # NOTE: GitHub Pages is deployed by docs.yml, not here. Publishing this
+      # release fires docs.yml's `release: published` trigger, which rebuilds the
+      # full site (docs + web flasher) and bundles this release's firmware.bin.
+      # Keeping a single Pages deployer avoids the two workflows clobbering each
+      # other's deployment.
