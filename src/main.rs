@@ -5,6 +5,9 @@ mod display;
 mod input;
 mod lnurl;
 mod mempool;
+// TEMPORARY screen test (feature `screen_test`); remove before release.
+#[cfg(feature = "screen_test")]
+mod screen_test;
 // OrangeClock icon bitmaps are only rendered by the e-paper display drivers; the
 // jc3248 touchscreen uses Slint assets instead, so the module is dead there.
 #[cfg(not(feature = "jc3248"))]
@@ -80,6 +83,12 @@ fn enter_config_portal(config: &mut config::Config) -> ! {
     wifi::start_config_portal(config)
 }
 
+// `screen_test` diverges into a touch-driven screen loop, making the real state
+// machine (and its locals) below unreachable/unused in that build only.
+#[cfg_attr(
+    feature = "screen_test",
+    allow(unreachable_code, unused_variables, unused_mut)
+)]
 fn main() {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
@@ -319,6 +328,17 @@ fn main() {
 
     // Track accumulated amount
     let mut current_amount_cents: u64 = 0;
+
+    // TEMPORARY: with the `screen_test` feature, tap the screen to cycle through all
+    // screens instead of running the coin/withdraw state machine. Remove before release.
+    #[cfg(feature = "screen_test")]
+    screen_test::run(
+        &mut *display,
+        &mut *input,
+        &mut spi,
+        &mut delay,
+        &lnbits_connection.currency,
+    );
 
     loop {
         match app_state {

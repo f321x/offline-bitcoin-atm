@@ -29,6 +29,9 @@ default = ["esp"]
 esp = ["esp-idf-svc", "epd-waveshare", "esp-idf-hal", "embedded-graphics", "embedded-hal", "percent-encoding"]
 # JC3248W535C (ESP32-S3 + AXS15231B touchscreen) build. Additive to `esp`.
 jc3248 = ["esp", "dep:slint", "dep:slint-build"]
+# TEMPORARY hardware bring-up: tap the screen to cycle through all screens
+# (home/amount/QR/OrangeClock) without coin/MOSFET wiring. Remove before release.
+screen_test = ["jc3248"]
 experimental = ["esp-idf-svc/experimental"]
 esp-idf-svc = ["dep:esp-idf-svc"]
 

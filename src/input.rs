@@ -51,6 +51,31 @@ impl EdgeDebouncer {
     }
 }
 
+/// Interpret an AXS15231B 8-byte touch report. Returns the first touch point's
+/// 12-bit coordinates, or `None` when the frame does not describe a touch.
+///
+/// Layout (verified against the me-processware and ZapBox reference drivers):
+/// byte 0 is a gesture/status byte (0 for a plain point report), byte 1 the
+/// point count, bytes 2..6 the first point's X/Y with event flags in the high
+/// nibble of the coordinate high bytes (masked off here). A frame is a touch
+/// only when status == 0 AND the count is non-zero: the frozen `[0x02; 8]`
+/// frame a wedged touch MCU emits on the JC3248W535C decodes to a
+/// plausible-looking count and coordinates, and only the non-zero status byte
+/// rejects it (observed field failure; accepting on count alone — as the
+/// vendor driver does — would read as a permanently held touch).
+// Used by TouchInput::raw_active (jc3248 build) and by the host unit tests
+// below; dead only in the classic e-paper binary. Do NOT cfg-gate this to
+// jc3248: the host tests build with --no-default-features.
+#[allow(dead_code)]
+pub fn parse_touch_point(frame: &[u8; 8]) -> Option<(u16, u16)> {
+    if frame[0] != 0 || frame[1] == 0 {
+        return None;
+    }
+    let x = (((frame[2] & 0x0F) as u16) << 8) | frame[3] as u16;
+    let y = (((frame[4] & 0x0F) as u16) << 8) | frame[5] as u16;
+    Some((x, y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +115,37 @@ mod tests {
         let mut d = EdgeDebouncer::new(50);
         assert!(!d.update(false, 100));
         assert!(!d.update(false, 200));
+    }
+
+    // --- parse_touch_point (AXS15231B report interpretation) ---
+
+    #[test]
+    fn frozen_wedged_frame_is_not_a_touch() {
+        // The exact frame a wedged touch MCU emits on the JC3248W535C
+        // (observed on hardware): decodes as count=2, x=y=514 — plausible
+        // enough that the vendor driver's count-only acceptance would report
+        // a permanently held touch. The non-zero status byte must reject it.
+        assert_eq!(parse_touch_point(&[0x02; 8]), None);
+    }
+
+    #[test]
+    fn idle_frames_are_not_touches() {
+        // status 0 but zero points (plain idle poll)
+        assert_eq!(parse_touch_point(&[0u8; 8]), None);
+        // non-zero status (gesture report) even with a non-zero count
+        assert_eq!(
+            parse_touch_point(&[0x01, 0x01, 0x00, 0x40, 0x00, 0x40, 0, 0]),
+            None
+        );
+    }
+
+    #[test]
+    fn valid_point_frame_extracts_masked_12bit_coords() {
+        // status 0, one point, x = 0x12C = 300, y = 0x1E0 = 480. The high
+        // nibble of the coordinate high bytes carries event flags (0xF here)
+        // and must not leak into the coordinates.
+        let frame = [0x00, 0x01, 0xF1, 0x2C, 0xF1, 0xE0, 0x00, 0x00];
+        assert_eq!(parse_touch_point(&frame), Some((300, 480)));
     }
 }
 
@@ -173,16 +229,22 @@ mod esp_impl {
 
     /// Capacitive-touch input for the JC3248W535C board (AXS15231B controller).
     ///
-    /// Reads touch coordinates via the `esp_lcd_touch` component and feeds them
-    /// through an `EdgeDebouncer` so each physical tap fires `is_active()` exactly
-    /// once, regardless of how many times the main loop polls while the finger is
-    /// down.
+    /// Reads the touch report directly over raw I2C in `raw_active` (the vendor
+    /// `esp_lcd_touch` driver reads back-to-back without the delay this chip
+    /// needs and always reports 0 points on this board; the driver handle is
+    /// kept only for ownership) and feeds it through an `EdgeDebouncer` so each
+    /// physical tap fires `is_active()` exactly once, regardless of how many
+    /// times the main loop polls while the finger is down.
     ///
     /// Interior mutability (`RefCell`) is required because `UserInput::is_active`
     /// takes `&self` — the main loop passes it as an `Fn` closure to
     /// `wait_for_event`, which cannot accept `FnMut`.
     #[cfg(feature = "jc3248")]
     pub struct TouchInput {
+        // Kept for plumbing/ownership; the touch report is read over raw I2C in
+        // `raw_active` instead of through this handle (the esp_lcd_touch driver reads
+        // the report back-to-back with no delay, which returns 0 points on this board).
+        #[allow(dead_code)]
         touch: esp_idf_svc::sys::esp_lcd_touch_handle_t,
         debouncer: std::cell::RefCell<crate::input::EdgeDebouncer>,
     }
@@ -201,24 +263,66 @@ mod esp_impl {
             }
         }
 
-        /// Raw "finger currently down?" read from the AXS15231B via esp_lcd_touch.
+        /// Read "finger currently down?" directly from the AXS15231B over I2C.
+        ///
+        /// The vendor esp_lcd_touch_axs15231b driver issues the read command and the
+        /// follow-up read back-to-back; on this board that always reports 0 points.
+        /// The working reference drivers (e.g. me-processware) insert a short delay
+        /// between the command and the read so the controller can assemble the report,
+        /// so we do the transaction ourselves: write the 11-byte read command, wait,
+        /// then read 8 bytes. data[1] = number of touch points; data[2..6] hold the
+        /// first point's 12-bit X/Y. (The I2C bus is set up in jc3248.rs init.)
         fn raw_active(&self) -> bool {
-            unsafe {
-                esp_idf_svc::sys::esp_lcd_touch_read_data(self.touch);
-                let mut x = [0u16; 1];
-                let mut y = [0u16; 1];
-                let mut strength = [0u16; 1];
-                let mut count: u8 = 0;
-                let pressed = esp_idf_svc::sys::esp_lcd_touch_get_coordinates(
-                    self.touch,
-                    x.as_mut_ptr(),
-                    y.as_mut_ptr(),
-                    strength.as_mut_ptr(),
-                    &mut count,
-                    1,
+            const ADDR: u8 = 0x3B; // AXS15231B touch I2C address
+            const PORT: esp_idf_svc::sys::i2c_port_t = 0; // I2C_NUM_0
+            // Generous (~200ms at the default 100Hz tick); the transactions return in
+            // well under 1ms on success — this only bounds the error/timeout case.
+            const TIMEOUT_TICKS: esp_idf_svc::sys::TickType_t = 20;
+            const READ_CMD: [u8; 11] =
+                [0xb5, 0xab, 0xa5, 0x5a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00];
+
+            let mut data = [0u8; 8];
+            let (w, r) = unsafe {
+                let w = esp_idf_svc::sys::i2c_master_write_to_device(
+                    PORT,
+                    ADDR,
+                    READ_CMD.as_ptr(),
+                    READ_CMD.len(),
+                    TIMEOUT_TICKS,
                 );
-                pressed && count > 0
+                esp_idf_svc::sys::esp_rom_delay_us(500);
+                let r = esp_idf_svc::sys::i2c_master_read_from_device(
+                    PORT,
+                    ADDR,
+                    data.as_mut_ptr(),
+                    data.len(),
+                    TIMEOUT_TICKS,
+                );
+                (w, r)
+            };
+
+            // me-processware's working acceptance condition (status byte 0 and a
+            // non-zero point count) lives in the host-tested parser.
+            let point = crate::input::parse_touch_point(&data);
+
+            // TEMP touch diagnostic (screen_test only): dump the full 8-byte frame
+            // ~twice a second so we can see exactly what the chip returns idle vs
+            // pressed (whether the frame changes on touch at all).
+            #[cfg(feature = "screen_test")]
+            {
+                use std::sync::atomic::{AtomicU32, Ordering};
+                static LAST_MS: AtomicU32 = AtomicU32::new(0);
+                let now = (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32;
+                if now.wrapping_sub(LAST_MS.load(Ordering::Relaxed)) >= 500 {
+                    LAST_MS.store(now, Ordering::Relaxed);
+                    log::info!(
+                        "touch diag: w={w} r={r} data=[{:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x}] point={point:?}",
+                        data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]
+                    );
+                }
             }
+
+            w == 0 && r == 0 && point.is_some()
         }
 
         fn now_ms() -> u64 {
