@@ -48,8 +48,15 @@ percent-encoding = { version = "2.3", optional = true }
 # ESP32-specific dependencies
 esp-idf-svc = { version = "0.52.1", optional = true }
 # Git dep for unreleased epd2in7 (monochrome 2.7") driver (merged in commit 1e525bb).
-# All display drivers compile unconditionally; only "graphics" feature matters.
-epd-waveshare = { git = "https://github.com/rust-embedded-community/epd-waveshare", rev = "1e525bb", optional = true, default-features = false, features = ["epd2in13_v2", "graphics"] }
+# Most display drivers compile unconditionally, but the shared epd2in13_v2 module
+# requires exactly one of epd2in13_v2 / epd2in13_v3 to select its waveform LUT:
+#   - epd2in13_v2 -> SSD1675 panels (Waveshare 2.13" V2), 70-byte LUT
+#   - epd2in13_v3 -> SSD1680 panels (Waveshare 2.13" V3/V4 = GxEPD2_213_B74 / GDExx0213B74), 159-byte LUT
+# Our 2.13" config option is "GxEPD2_213_B74" (SSD1680), so we use epd2in13_v3.
+# NOTE: rev 1e525bb has no dedicated SSD1680/V4 driver — this reuses the combined
+# V2/V3 driver with the V3 LUT; verify rendering on hardware, and if it mis-renders,
+# bump the pinned rev to one that adds a true SSD1680 driver.
+epd-waveshare = { git = "https://github.com/rust-embedded-community/epd-waveshare", rev = "1e525bb", optional = true, default-features = false, features = ["epd2in13_v3", "graphics"] }
 embedded-graphics = { version = "0.8.2", optional = true }
 embedded-hal = { version = "1.0.0", optional = true }
 esp-idf-hal = { version = "0.46.2", optional = true }

@@ -140,8 +140,12 @@ fn main() {
     // --- Display Setup ---
     // E-paper specific pins
     let dc = PinDriver::output(pins.dc).unwrap();
-    let rst = PinDriver::output(pins.rst).unwrap();
-    let busy = PinDriver::input(pins.busy, Pull::Floating).unwrap();
+    let mut rst = PinDriver::output(pins.rst).unwrap();
+    // Pull::Down (not Floating): BUSY is active-HIGH, so an undriven line (panel
+    // unplugged/undriven) reads LOW here instead of an indeterminate HIGH that
+    // would hang the driver's busy-wait. A real panel actively drives BUSY, so the
+    // pull-down doesn't fight it.
+    let busy = PinDriver::input(pins.busy, Pull::Down).unwrap();
 
     let spi_config = SpiConfig::new()
         .baudrate(4_u32.MHz().into())
@@ -173,7 +177,48 @@ fn main() {
         rotation_str
     );
 
-    log::debug!("Initializing e-paper display...");
+    // Guard against a missing/faulty panel hanging the ATM forever in the driver's
+    // (timeout-less) busy-wait. A healthy SSD16xx panel drives its active-HIGH BUSY
+    // line LOW shortly after a hardware reset; Epd2in13::new() waits on BUSY
+    // immediately after reset, so a stuck-HIGH BUSY (panel missing/unseated/faulty)
+    // would block the constructor forever and silently freeze the ATM. Reset the
+    // panel ourselves (waking it from any prior deep sleep) and wait, bounded, for
+    // BUSY to settle LOW.
+    let display_ready = {
+        let _ = rst.set_high();
+        thread::sleep(Duration::from_millis(10));
+        let _ = rst.set_low();
+        thread::sleep(Duration::from_millis(10));
+        let _ = rst.set_high();
+        thread::sleep(Duration::from_millis(200));
+        // A healthy panel releases BUSY within tens of ms; 5s is a generous ceiling.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while busy.is_high() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        busy.is_low()
+    };
+    if !display_ready {
+        log::error!(
+            "E-paper panel not responding: BUSY (GPIO of selected board) stuck HIGH \
+             after reset. Check the display is seated/connected and powered, and that \
+             the configured display type matches the hardware. Skipping display init \
+             to avoid a silent hang."
+        );
+        // The ATM is useless without a display — reject coins (HIGH = disabled).
+        mosfet_pin.set_high().ok();
+        // Stay responsive and loggable instead of frozen; operator power-cycles
+        // after fixing the panel.
+        loop {
+            button_led.set_high().ok();
+            thread::sleep(Duration::from_millis(150));
+            button_led.set_low().ok();
+            thread::sleep(Duration::from_millis(1850));
+            log::error!("E-paper panel not responding — check display/wiring, then power-cycle.");
+        }
+    }
+
+    log::info!("Initializing e-paper display...");
     let mut display: Box<dyn AtmDisplay<SpiDeviceDriver<'static, SpiDriver>, Delay>> =
         match display_type.as_str() {
             "GxEPD2_270" => {
@@ -198,7 +243,7 @@ fn main() {
                 Box::new(display::Display1in54Wrapper { epd, rotation })
             }
         };
-    log::debug!("E-paper display initialized successfully");
+    log::info!("E-paper display initialized successfully");
 
     // --- OrangeClock: spawn background fetcher on Core 0 ---
     let shared_mempool_data = if let Some(ref oc) = oc_config {
