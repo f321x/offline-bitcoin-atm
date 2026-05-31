@@ -27,6 +27,8 @@ opt-level = "z"
 default = ["esp"]
 
 esp = ["esp-idf-svc", "epd-waveshare", "esp-idf-hal", "embedded-graphics", "embedded-hal", "percent-encoding"]
+# JC3248W535C (ESP32-S3 + AXS15231B touchscreen) build. Additive to `esp`.
+jc3248 = ["esp", "dep:slint", "dep:slint-build"]
 experimental = ["esp-idf-svc/experimental"]
 esp-idf-svc = ["dep:esp-idf-svc"]
 
@@ -44,6 +46,15 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
 percent-encoding = { version = "2.3", optional = true }
+
+# Slint GUI (software renderer; custom `Platform` implemented in src/display/jc3248.rs).
+# Feature-gated via `dep:slint` so the classic e-paper build never compiles it.
+slint = { version = "1.9", optional = true, default-features = false, features = [
+    "compat-1-2",
+    "unsafe-single-threaded",
+    "libm",
+    "renderer-software",
+] }
 
 # ESP32-specific dependencies
 esp-idf-svc = { version = "0.52.1", optional = true }
@@ -80,6 +91,15 @@ esp-idf-hal = { version = "0.46.2", optional = true }
 
 [build-dependencies]
 embuild = "0.33.1"
+slint-build = { version = "1.9", optional = true }
 
 [[package.metadata.esp-idf-sys.extra_components]]
 remote_component = { name = "espressif/mdns", version = "1.8" }
+
+# JC3248W535C panel driver (AXS15231B QSPI display + I2C touch) from the ESP
+# Component Registry. The component declares "all targets" support, so it is
+# pulled for every build (only used under the `jc3248` feature). `bindings_header`
+# exposes the component's symbols to Rust via esp-idf-sys/bindgen.
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_lcd_axs15231b", version = "2.1.0" }
+bindings_header = "src/display/jc3248_sys.h"

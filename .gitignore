@@ -4,4 +4,5 @@
 /.idea
 .DS_Store
 .claude
+/.superpowers
 /telegram_notification_bot/atmbot_rust/target

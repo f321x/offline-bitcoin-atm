@@ -18,7 +18,7 @@ jobs:
       - uses: esp-rs/xtensa-toolchain@v1.5
         with:
           default: true
-          buildtargets: esp32
+          buildtargets: esp32 esp32s3
           ldproxy: true
 
       - name: Install python3-venv
@@ -32,13 +32,24 @@ jobs:
       - name: Install espflash
         run: cargo install espflash --locked
 
-      - name: Build release firmware
+      - name: Build release firmware (ESP32)
         run: cargo build --release
+
+      - name: Build release firmware (ESP32-S3 / JC3248)
+        run: cargo build --release --target xtensa-esp32s3-espidf --features jc3248
 
       - name: Prepare release artifacts
         run: |
-          espflash save-image --chip esp32 --merge target/xtensa-esp32-espidf/release/offline-bitcoin-atm firmware-${{ github.ref_name }}.bin
-          cp target/xtensa-esp32-espidf/release/offline-bitcoin-atm firmware-${{ github.ref_name }}.elf
+          espflash save-image --chip esp32 --merge \
+            target/xtensa-esp32-espidf/release/offline-bitcoin-atm \
+            firmware-esp32-${{ github.ref_name }}.bin
+          cp target/xtensa-esp32-espidf/release/offline-bitcoin-atm \
+            firmware-esp32-${{ github.ref_name }}.elf
+          espflash save-image --chip esp32s3 --merge \
+            target/xtensa-esp32s3-espidf/release/offline-bitcoin-atm \
+            firmware-esp32s3-${{ github.ref_name }}.bin
+          cp target/xtensa-esp32s3-espidf/release/offline-bitcoin-atm \
+            firmware-esp32s3-${{ github.ref_name }}.elf
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -53,17 +64,21 @@ jobs:
             **Alternative:** Flash manually with esptool:
             ```bash
             pip install esptool
-            esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 write_flash 0x0 firmware-${{ github.ref_name }}.bin
+            esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 write_flash 0x0 firmware-esp32-${{ github.ref_name }}.bin
             ```
+
+            For the ESP32-S3 (JC3248) variant, use `firmware-esp32s3-${{ github.ref_name }}.bin` with `--chip esp32s3`.
 
             After flashing, the ATM starts a WiFi access point for initial configuration.
             See the [documentation](https://${{ github.repository_owner }}.github.io/offline-bitcoin-atm/docs/) for full setup instructions.
           files: |
-            firmware-${{ github.ref_name }}.bin
-            firmware-${{ github.ref_name }}.elf
+            firmware-esp32-${{ github.ref_name }}.bin
+            firmware-esp32-${{ github.ref_name }}.elf
+            firmware-esp32s3-${{ github.ref_name }}.bin
+            firmware-esp32s3-${{ github.ref_name }}.elf
 
       # NOTE: GitHub Pages is deployed by docs.yml, not here. Publishing this
       # release fires docs.yml's `release: published` trigger, which rebuilds the
-      # full site (docs + web flasher) and bundles this release's firmware.bin.
+      # full site (docs + web flasher) and bundles this release's firmware assets.
       # Keeping a single Pages deployer avoids the two workflows clobbering each
       # other's deployment.

@@ -1,18 +1,38 @@
+// The e-paper drivers/wrappers and `parse_rotation` are only reachable from the
+// classic e-paper init path. The jc3248 build drives a QSPI touch panel via the
+// vendor driver and never touches them, so gate them out there to keep that build
+// free of dead-code warnings. `rendering` stays compiled in both builds because
+// the jc3248 panel reuses its `format_*` helpers.
+#[cfg(not(feature = "jc3248"))]
 mod epd1in54;
+#[cfg(not(feature = "jc3248"))]
 mod epd2in13;
+#[cfg(not(feature = "jc3248"))]
 mod epd2in7_bw;
+#[cfg(not(feature = "jc3248"))]
 mod epd2in7_tricolor;
 mod rendering;
 
+#[cfg(feature = "jc3248")]
+mod jc3248;
+
+#[cfg(not(feature = "jc3248"))]
 pub use epd1in54::Display1in54Wrapper;
+#[cfg(not(feature = "jc3248"))]
 pub use epd2in13::Display2in13Wrapper;
+#[cfg(not(feature = "jc3248"))]
 pub use epd2in7_bw::{Display2in7BwWrapper, Display2in7V2Wrapper};
+#[cfg(not(feature = "jc3248"))]
 pub use epd2in7_tricolor::Display2in7Wrapper;
 
+// `DisplayRotation` (from the prelude) is only named by `parse_rotation` and the
+// e-paper wrappers, all gated out on jc3248.
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::prelude::*;
 
 use crate::mempool::{DisplayItems, MempoolData, PriceCurrency};
 
+#[cfg(not(feature = "jc3248"))]
 pub fn parse_rotation(s: &str) -> DisplayRotation {
     match s {
         "0" => DisplayRotation::Rotate0,
@@ -23,6 +43,8 @@ pub fn parse_rotation(s: &str) -> DisplayRotation {
 }
 
 /// 64x64 pixel Bitcoin logo bitmap (1 bit per pixel, MSB first, 8 bytes per row).
+/// Only the e-paper wrappers render it; the jc3248 panel uses Slint assets.
+#[cfg(not(feature = "jc3248"))]
 #[rustfmt::skip]
 static BITCOIN_LOGO_64X64: [u8; 512] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -92,3 +114,30 @@ where
         currency: &PriceCurrency,
     ) -> Result<(), Box<dyn std::error::Error>>;
 }
+
+/// Zero-cost placeholder `SpiDevice` for displays that don't use the shared
+/// single-line SPI bus (the JC3248 panel is QSPI, driven via its own handle).
+/// Lets the `jc3248` build reuse `Box<dyn AtmDisplay<NoSpi, Delay>>` without
+/// constructing a real `SpiDeviceDriver`. Its methods are never called.
+#[cfg(feature = "jc3248")]
+#[derive(Debug)]
+pub struct NoSpi;
+
+#[cfg(feature = "jc3248")]
+impl embedded_hal::spi::ErrorType for NoSpi {
+    type Error = core::convert::Infallible;
+}
+
+#[cfg(feature = "jc3248")]
+impl embedded_hal::spi::SpiDevice<u8> for NoSpi {
+    fn transaction(
+        &mut self,
+        _operations: &mut [embedded_hal::spi::Operation<'_, u8>],
+    ) -> Result<(), Self::Error> {
+        unreachable!("NoSpi is never used for I/O")
+    }
+}
+
+// Re-exported for `main.rs` to construct the JC3248 display.
+#[cfg(feature = "jc3248")]
+pub use jc3248::Jc3248Display;

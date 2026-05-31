@@ -110,6 +110,10 @@ impl Config {
         Ok(())
     }
 
+    // The board/display/rotation getters are only read by the classic e-paper init
+    // path; the jc3248 binary hardcodes its board and renders via Slint, so they are
+    // dead there. They remain part of the stored config the portal still persists.
+    #[allow(dead_code)]
     pub fn get_board_type(&self) -> Result<String, esp_idf_svc::sys::EspError> {
         let mut buf = [0u8; 64];
         match self.nvs.get_str(KEY_BOARD_TYPE, &mut buf)? {
@@ -118,6 +122,7 @@ impl Config {
         }
     }
 
+    #[allow(dead_code)]
     pub fn get_display_type(&self) -> Result<String, esp_idf_svc::sys::EspError> {
         let mut buf = [0u8; 64];
         match self.nvs.get_str(KEY_DISPLAY_TYPE, &mut buf)? {
@@ -132,6 +137,7 @@ impl Config {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn get_rotation(&self) -> Result<String, esp_idf_svc::sys::EspError> {
         let mut buf = [0u8; 16];
         match self.nvs.get_str(KEY_ROTATION, &mut buf)? {
