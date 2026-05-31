@@ -170,6 +170,9 @@ pub struct MempoolStatsResponse {
 
 /// Calculate blocks remaining until the next Bitcoin halving.
 /// Halvings occur every 210,000 blocks.
+// Rendered only by the e-paper OrangeClock layout (gated out on jc3248) and the
+// host tests; allow dead_code so the jc3248 binary build stays warning-free.
+#[allow(dead_code)]
 pub fn blocks_until_halving(height: u64) -> u64 {
     let next_halving = ((height / 210_000) + 1) * 210_000;
     next_halving - height

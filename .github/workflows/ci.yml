@@ -49,6 +49,29 @@ jobs:
       - name: Build
         run: cargo build
 
+  build-esp32s3:
+    name: Build ESP32-S3 (JC3248)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: esp-rs/xtensa-toolchain@v1.5
+        with:
+          default: true
+          buildtargets: esp32s3
+          ldproxy: true
+
+      - name: Install python3-venv
+        run: sudo apt-get update && sudo apt-get install -y python3-venv
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: esp32s3-build
+          cache-directories: ~/.espressif
+
+      - name: Build
+        run: cargo build --target xtensa-esp32s3-espidf --features jc3248
+
   docs-build:
     name: Build Docs
     runs-on: ubuntu-latest
