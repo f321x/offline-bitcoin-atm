@@ -56,11 +56,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release download --pattern 'firmware-*.bin' --dir /tmp/fw 2>/dev/null; then
-            cp /tmp/fw/firmware-*.bin _site/firmware.bin
-            echo "Bundled firmware from the latest release."
-          else
-            echo "No release with a firmware-*.bin asset yet — the flasher will publish without firmware."
+          have_any=false
+          if gh release download --pattern 'firmware-esp32-*.bin' --dir /tmp/fw32 2>/dev/null; then
+            cp /tmp/fw32/firmware-esp32-*.bin _site/firmware-esp32.bin
+            have_any=true
+          fi
+          if gh release download --pattern 'firmware-esp32s3-*.bin' --dir /tmp/fws3 2>/dev/null; then
+            cp /tmp/fws3/firmware-esp32s3-*.bin _site/firmware-esp32s3.bin
+            have_any=true
+          fi
+          if [ "$have_any" = false ]; then
+            echo "No release firmware assets yet — flasher will publish without firmware."
           fi
           cat > _site/manifest.json <<'EOF'
           {
@@ -68,9 +74,11 @@ jobs:
             "builds": [
               {
                 "chipFamily": "ESP32",
-                "parts": [
-                  { "path": "firmware.bin", "offset": 0 }
-                ]
+                "parts": [ { "path": "firmware-esp32.bin", "offset": 0 } ]
+              },
+              {
+                "chipFamily": "ESP32-S3",
+                "parts": [ { "path": "firmware-esp32s3.bin", "offset": 0 } ]
               }
             ]
           }

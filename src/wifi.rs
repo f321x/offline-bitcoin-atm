@@ -14,11 +14,16 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::mempool::{DisplayItems, OrangeClockConfig, PriceCurrency};
-use crate::util::LNBitsConnection;
+use crate::util::{is_checkbox_checked, parse_form_value, LNBitsConnection};
 
-const AP_SSID: &str = "LightningATM";
+// Also shown on the JC3248 touchscreen's setup screen (via `set_ap_ssid`).
+pub(crate) const AP_SSID: &str = "LightningATM";
 
 const CONFIG_HTML: &str = include_str!("templates/config_portal.html");
+
+const CONFIG_SAVED_HTML: &[u8] = b"<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='background:#1a1a2e;color:#e0e0e0;text-align:center;margin-top:80px;font-family:-apple-system,BlinkMacSystemFont,sans-serif'><h2 style='color:#f7931a'>Configuration Saved!</h2><p>The ATM will restart now...</p></body></html>";
+
+const INVALID_CONFIG_HTML: &[u8] = b"<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='background:#1a1a2e;color:#e0e0e0;text-align:center;margin-top:80px;font-family:-apple-system,BlinkMacSystemFont,sans-serif'><h2 style='color:#e05555'>Invalid device string</h2><p>The LNBits device string could not be parsed. Nothing was saved.</p><p>Go back and paste the complete device string from your LNBits ATM extension.</p><p><a style='color:#f7931a' href='/'>Back to configuration</a></p></body></html>";
 
 /// Start WiFi AP and serve a configuration portal.
 /// Blocks until the user submits config, then saves to NVS and restarts.
@@ -61,8 +66,10 @@ pub fn start_config_portal(config: &mut Config) -> ! {
 
     let (tx, rx) = mpsc::sync_channel::<String>(1);
 
-    let mut http_config = HttpConfig::default();
-    http_config.stack_size = 10240;
+    let http_config = HttpConfig {
+        stack_size: 10240,
+        ..Default::default()
+    };
     let mut server = EspHttpServer::new(&http_config).unwrap();
 
     server
@@ -88,20 +95,43 @@ pub fn start_config_portal(config: &mut Config) -> ! {
                 }
             }
             let body = String::from_utf8_lossy(&buf[..total]).to_string();
+
+            // Validate BEFORE acknowledging: an unparseable device string must
+            // not produce a "saved" page and a restart straight back into the
+            // portal — the operator would see success yet the ATM stays
+            // unconfigured (invisibly so on the touchscreen build).
+            let device_string = parse_form_value(&body, "device_string").unwrap_or_default();
+            if let Err(e) = LNBitsConnection::from_device_string(&device_string) {
+                log::warn!("Config portal: rejecting invalid device string: {}.", e);
+                let mut resp =
+                    req.into_response(400, Some("Bad Request"), &[("Content-Type", "text/html")])?;
+                resp.write_all(INVALID_CONFIG_HTML)?;
+                return Ok(());
+            }
+
             let _ = tx.send(body);
 
             let mut resp = req.into_ok_response()?;
-            resp.write_all(b"<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='background:#1a1a2e;color:#e0e0e0;text-align:center;margin-top:80px;font-family:-apple-system,BlinkMacSystemFont,sans-serif'><h2 style='color:#f7931a'>Configuration Saved!</h2><p>The ATM will restart now...</p></body></html>")?;
+            resp.write_all(CONFIG_SAVED_HTML)?;
             Ok(())
         })
         .unwrap();
 
-    // Block until form is submitted
-    let form_body = rx.recv().expect("Config portal channel closed");
-    log::info!("Received config form submission");
+    // Block until a VALID form is submitted. The handler already rejects bodies
+    // with an unparseable device string (error page, nothing sent on the
+    // channel); re-validate defensively here, but keep the portal serving on
+    // failure instead of restarting into an unconfigured boot.
+    let (conn, form_body) = loop {
+        let body = rx.recv().expect("Config portal channel closed");
+        log::info!("Received config form submission");
+        let device_string = parse_form_value(&body, "device_string").unwrap_or_default();
+        match LNBitsConnection::from_device_string(&device_string) {
+            Ok(conn) => break (conn, body),
+            Err(e) => log::error!("Invalid device string: {}. Portal stays up.", e),
+        }
+    };
 
-    // Parse URL-encoded form data and save to NVS
-    let device_string = parse_form_value(&form_body, "device_string").unwrap_or_default();
+    // Parse remaining URL-encoded form data and save to NVS
     let display_type = parse_form_value(&form_body, "display_type")
         .unwrap_or_else(|| crate::config::DEFAULT_DISPLAY_TYPE.to_string());
     let board_type = parse_form_value(&form_body, "board_type")
@@ -109,26 +139,19 @@ pub fn start_config_portal(config: &mut Config) -> ! {
     let rotation = parse_form_value(&form_body, "rotation")
         .unwrap_or_else(|| crate::config::DEFAULT_ROTATION.to_string());
 
-    match LNBitsConnection::from_device_string(&device_string) {
-        Ok(conn) => {
-            config
-                .persist_lnbits_connection(&conn)
-                .expect("Failed to save LNBits connection");
-            config
-                .persist_display_type(&display_type)
-                .expect("Failed to save display type");
-            config
-                .persist_board_type(&board_type)
-                .expect("Failed to save board type");
-            config
-                .persist_rotation(&rotation)
-                .expect("Failed to save rotation");
-            log::info!("ATM configuration saved successfully.");
-        }
-        Err(e) => {
-            log::error!("Invalid device string: {}.", e);
-        }
-    }
+    config
+        .persist_lnbits_connection(&conn)
+        .expect("Failed to save LNBits connection");
+    config
+        .persist_display_type(&display_type)
+        .expect("Failed to save display type");
+    config
+        .persist_board_type(&board_type)
+        .expect("Failed to save board type");
+    config
+        .persist_rotation(&rotation)
+        .expect("Failed to save rotation");
+    log::info!("ATM configuration saved successfully.");
 
     // Parse and save OrangeClock config (independent of LNBits config)
     let oc_config = parse_orangeclock_config(&form_body);
@@ -146,29 +169,6 @@ pub fn start_config_portal(config: &mut Config) -> ! {
     loop {
         std::thread::sleep(Duration::from_secs(1));
     }
-}
-
-/// Parse a value from URL-encoded form data (key=value&key2=value2)
-fn parse_form_value(body: &str, key: &str) -> Option<String> {
-    let prefix = format!("{}=", key);
-    for pair in body.split('&') {
-        if let Some(value) = pair.strip_prefix(&prefix) {
-            // application/x-www-form-urlencoded encodes spaces as '+',
-            // but percent-encoding only handles %XX sequences.
-            let plus_decoded = value.replace('+', " ");
-            return Some(
-                percent_encoding::percent_decode_str(&plus_decoded)
-                    .decode_utf8_lossy()
-                    .into_owned(),
-            );
-        }
-    }
-    None
-}
-
-/// Check if a checkbox form field is present (checked)
-fn is_checkbox_checked(body: &str, key: &str) -> bool {
-    parse_form_value(body, key).is_some()
 }
 
 /// Parse OrangeClock configuration from form submission

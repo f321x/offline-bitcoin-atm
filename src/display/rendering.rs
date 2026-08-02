@@ -1,3 +1,7 @@
+// Drawing helpers (QR, OrangeClock layout) for the e-paper display wrappers.
+// The whole module is gated to the classic e-paper build at its declaration in
+// `super` (the jc3248 touchscreen renders via Slint and shares only the
+// `crate::util::format_*` string helpers).
 use embedded_graphics::{
     geometry::Size,
     image::{Image, ImageRaw},
@@ -10,6 +14,7 @@ use epd_waveshare::prelude::*;
 
 use crate::mempool::{self, DisplayItems, MempoolData, PriceCurrency};
 use crate::orangeclock_icons::{self, IconSize, OrangeClockItem};
+use crate::util::{format_fees, format_thousands};
 
 pub(super) fn draw_qr<D: DrawTarget<Color = Color>>(
     display: &mut D,
@@ -35,18 +40,6 @@ pub(super) fn draw_qr<D: DrawTarget<Color = Color>>(
         }
     }
     Ok(())
-}
-
-pub(super) fn format_thousands(n: u64) -> String {
-    let s = n.to_string();
-    let mut result = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            result.push(',');
-        }
-        result.push(ch);
-    }
-    result
 }
 
 pub(super) struct OrangeClockRow {
@@ -99,7 +92,7 @@ pub(super) fn orangeclock_rows(
         if let (Some(h), Some(m), Some(l)) = (data.fee_fastest, data.fee_half_hour, data.fee_hour) {
             rows.push(OrangeClockRow {
                 item: OrangeClockItem::Fees,
-                text: format!("{}/{}/{}", h, m, l),
+                text: format_fees(h, m, l),
             });
         }
     }

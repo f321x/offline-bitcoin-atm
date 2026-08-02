@@ -2,27 +2,43 @@ mod board;
 mod coins;
 mod config;
 mod display;
+mod input;
 mod lnurl;
 mod mempool;
+// TEMPORARY screen test (feature `screen_test`); remove before release.
+#[cfg(feature = "screen_test")]
+mod screen_test;
+// OrangeClock icon bitmaps are only rendered by the e-paper display drivers; the
+// jc3248 touchscreen uses Slint assets instead, so the module is dead there.
+#[cfg(not(feature = "jc3248"))]
 mod orangeclock_icons;
 mod state;
 mod util;
 mod wifi;
 
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::epd1in54_v2::Epd1in54;
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::epd2in13_v2::Epd2in13;
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::epd2in7::Epd2in7;
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::epd2in7_v2::Epd2in7 as Epd2in7V2;
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::epd2in7b::Epd2in7b;
+#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::prelude::*;
 use esp_idf_hal::gpio::AnyIOPin;
+#[cfg(not(feature = "jc3248"))]
 use esp_idf_hal::spi::config::MODE_0;
+#[cfg(not(feature = "jc3248"))]
+use esp_idf_hal::spi::{SpiConfig, SpiDeviceDriver, SpiDriver, SpiDriverConfig};
+#[cfg(not(feature = "jc3248"))]
+use esp_idf_hal::units::FromValueType;
 use esp_idf_hal::{
     delay::Delay,
     gpio::{PinDriver, Pull},
     peripherals::Peripherals,
-    spi::*,
-    units::FromValueType,
 };
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 
@@ -31,39 +47,48 @@ use std::time::{Duration, Instant};
 
 use crate::board::{BoardPins, BoardType};
 use crate::display::AtmDisplay;
+#[cfg(not(feature = "jc3248"))]
+use crate::input::ButtonInput;
+use crate::input::UserInput;
 use crate::state::AppState;
+
+#[cfg(not(feature = "jc3248"))]
+type DisplaySpi = SpiDeviceDriver<'static, SpiDriver<'static>>;
+#[cfg(feature = "jc3248")]
+type DisplaySpi = crate::display::NoSpi;
 
 const IDLE_REFRESH_SECS: u64 = 43200; // 12 hours
 const COIN_TIMEOUT_SECS: u64 = 360; // 6 minutes
 const QR_DISPLAY_TIMEOUT_SECS: u64 = 600; // 10 minutes
 const CLEAN_PRESS_THRESHOLD: u32 = 3;
 const BOOT_BUTTON_GPIO: u8 = 0;
-const PRESS_WINDOW_SECS: u64 = 4;
-const PRESS_DEBOUNCE_MS: u64 = 500;
-const PRESS_POLL_MS: u64 = 50;
 const ATM_SCREEN_TIMEOUT_SECS: u64 = 60; // OrangeClock: show ATM home for 60s after button press
 
 fn format_amount(cents: u64, currency: &str) -> String {
     format!("{:.2} {}", cents as f64 / 100.0, currency)
 }
 
-/// Count rapid button presses within a time window (for screen-clean trigger).
-fn count_rapid_presses(
-    button_pin: &PinDriver<'_, esp_idf_hal::gpio::Input>,
-) -> u32 {
-    let mut press_count = 1u32;
-    let press_start = Instant::now();
-    thread::sleep(Duration::from_millis(PRESS_DEBOUNCE_MS));
-    while press_start.elapsed() < Duration::from_secs(PRESS_WINDOW_SECS) {
-        if button_pin.is_low() {
-            press_count += 1;
-            thread::sleep(Duration::from_millis(PRESS_DEBOUNCE_MS));
-        }
-        thread::sleep(Duration::from_millis(PRESS_POLL_MS));
-    }
-    press_count
+/// Enter the blocking config portal (never returns; the device restarts after
+/// saving). On the touchscreen build, first bring the display up and show the
+/// setup instructions (AP name + portal URL) — otherwise the operator faces a
+/// black screen with no hint that the device is waiting for configuration; the
+/// display local lives until the restart, keeping the panel driven.
+fn enter_config_portal(config: &mut config::Config) -> ! {
+    #[cfg(feature = "jc3248")]
+    let _setup_display = {
+        let mut display = display::Jc3248Display::new();
+        display.setup_screen();
+        display
+    };
+    wifi::start_config_portal(config)
 }
 
+// `screen_test` diverges into a touch-driven screen loop, making the real state
+// machine (and its locals) below unreachable/unused in that build only.
+#[cfg_attr(
+    feature = "screen_test",
+    allow(unreachable_code, unused_variables, unused_mut)
+)]
 fn main() {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
@@ -81,7 +106,7 @@ fn main() {
             thread::sleep(Duration::from_millis(500));
             if boot_pin.is_low() {
                 log::info!("BOOT button held during startup — entering config portal");
-                wifi::start_config_portal(&mut config);
+                enter_config_portal(&mut config);
             }
         }
         // boot_pin dropped here, releasing GPIO0 before Peripherals::take()
@@ -92,7 +117,7 @@ fn main() {
         Ok(Some(conn)) => conn,
         Ok(None) => {
             log::warn!("No LNBits configuration found. Starting config portal...");
-            wifi::start_config_portal(&mut config);
+            enter_config_portal(&mut config);
         }
         Err(e) => {
             log::error!("Failed to read LNBits config: {:?}", e);
@@ -115,112 +140,126 @@ fn main() {
     // Extract modem for OrangeClock WiFi STA before using other peripherals.
     // BoardPins::new() uses unsafe steal() and doesn't need the modem.
     let modem = peripherals.modem;
-    let spi2 = peripherals.spi2;
+    #[cfg(not(feature = "jc3248"))]
+    let spi2 = peripherals.spi2; // e-paper only
 
-    // Determine board type from config or default
-    let board_type_str = config
-        .get_board_type()
-        .unwrap_or_else(|_| config::DEFAULT_BOARD_TYPE.to_string());
-    let board_type = BoardType::from_str(&board_type_str);
+    // Board type: the S3 binary is JC3248-only; the e-paper binary reads NVS.
+    #[cfg(not(feature = "jc3248"))]
+    let board_type = BoardType::from_str(
+        &config
+            .get_board_type()
+            .unwrap_or_else(|_| config::DEFAULT_BOARD_TYPE.to_string()),
+    );
+    #[cfg(feature = "jc3248")]
+    let board_type = BoardType::Jc3248;
     log::info!("Selected Board: {:?}", board_type);
 
     let pins = BoardPins::new(board_type).expect("Failed to initialize board pins");
 
     // --- GPIO Setup ---
+    // Shared: coin acceptor + mosfet (both boards have these).
     let coin_pin = PinDriver::input(pins.coin, Pull::Up).unwrap();
 
     let mut mosfet_pin = PinDriver::output(pins.mosfet).unwrap();
     mosfet_pin.set_low().unwrap(); // Start enabled (LOW = Accept)
 
-    let button_pin = PinDriver::input(pins.button, Pull::Up).unwrap();
-
-    let mut button_led = PinDriver::output(pins.button_led).unwrap();
-    button_led.set_high().unwrap(); // LED ON
-
-    // --- Display Setup ---
-    // E-paper specific pins
-    let dc = PinDriver::output(pins.dc).unwrap();
-    let mut rst = PinDriver::output(pins.rst).unwrap();
-    // Pull::Down (not Floating): BUSY is active-HIGH, so an undriven line (panel
-    // unplugged/undriven) reads LOW here instead of an indeterminate HIGH that
-    // would hang the driver's busy-wait. A real panel actively drives BUSY, so the
-    // pull-down doesn't fight it.
-    let busy = PinDriver::input(pins.busy, Pull::Down).unwrap();
-
-    let spi_config = SpiConfig::new()
-        .baudrate(4_u32.MHz().into())
-        .data_mode(MODE_0);
-
-    let mut spi = SpiDeviceDriver::new_single(
-        spi2,
-        pins.sclk,
-        pins.mosi,
-        None::<AnyIOPin<'_>>,
-        Some(pins.cs),
-        &SpiDriverConfig::new(),
-        &spi_config,
-    )
-    .unwrap();
-
     let mut delay = Delay::new_default();
 
-    let display_type = config
-        .get_display_type()
-        .unwrap_or_else(|_| config::DEFAULT_DISPLAY_TYPE.to_string());
-    let rotation_str = config
-        .get_rotation()
-        .unwrap_or_else(|_| config::DEFAULT_ROTATION.to_string());
-    let rotation = display::parse_rotation(&rotation_str);
-    log::info!(
-        "Selected Display: {}, Rotation: {}°",
-        display_type,
-        rotation_str
-    );
+    // ===== display + input (cfg-branched), yielding the same tuple type =====
+    #[cfg(not(feature = "jc3248"))]
+    let (mut spi, mut display, mut input): (
+        DisplaySpi,
+        Box<dyn AtmDisplay<DisplaySpi, Delay>>,
+        Box<dyn UserInput>,
+    ) = {
+        let button_pin = PinDriver::input(pins.button, Pull::Up).unwrap();
 
-    // Guard against a missing/faulty panel hanging the ATM forever in the driver's
-    // (timeout-less) busy-wait. A healthy SSD16xx panel drives its active-HIGH BUSY
-    // line LOW shortly after a hardware reset; Epd2in13::new() waits on BUSY
-    // immediately after reset, so a stuck-HIGH BUSY (panel missing/unseated/faulty)
-    // would block the constructor forever and silently freeze the ATM. Reset the
-    // panel ourselves (waking it from any prior deep sleep) and wait, bounded, for
-    // BUSY to settle LOW.
-    let display_ready = {
-        let _ = rst.set_high();
-        thread::sleep(Duration::from_millis(10));
-        let _ = rst.set_low();
-        thread::sleep(Duration::from_millis(10));
-        let _ = rst.set_high();
-        thread::sleep(Duration::from_millis(200));
-        // A healthy panel releases BUSY within tens of ms; 5s is a generous ceiling.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while busy.is_high() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
-        busy.is_low()
-    };
-    if !display_ready {
-        log::error!(
-            "E-paper panel not responding: BUSY (GPIO of selected board) stuck HIGH \
-             after reset. Check the display is seated/connected and powered, and that \
-             the configured display type matches the hardware. Skipping display init \
-             to avoid a silent hang."
+        let mut button_led = PinDriver::output(pins.button_led).unwrap();
+        button_led.set_high().unwrap(); // LED ON
+
+        // --- Display Setup ---
+        // E-paper specific pins
+        let dc = PinDriver::output(pins.dc).unwrap();
+        let mut rst = PinDriver::output(pins.rst).unwrap();
+        // Pull::Down (not Floating): BUSY is active-HIGH, so an undriven line (panel
+        // unplugged/undriven) reads LOW here instead of an indeterminate HIGH that
+        // would hang the driver's busy-wait. A real panel actively drives BUSY, so the
+        // pull-down doesn't fight it.
+        let busy = PinDriver::input(pins.busy, Pull::Down).unwrap();
+
+        let spi_config = SpiConfig::new()
+            .baudrate(4_u32.MHz().into())
+            .data_mode(MODE_0);
+
+        let mut spi = SpiDeviceDriver::new_single(
+            spi2,
+            pins.sclk,
+            pins.mosi,
+            None::<AnyIOPin<'_>>,
+            Some(pins.cs),
+            &SpiDriverConfig::new(),
+            &spi_config,
+        )
+        .unwrap();
+
+        let display_type = config
+            .get_display_type()
+            .unwrap_or_else(|_| config::DEFAULT_DISPLAY_TYPE.to_string());
+        let rotation_str = config
+            .get_rotation()
+            .unwrap_or_else(|_| config::DEFAULT_ROTATION.to_string());
+        let rotation = display::parse_rotation(&rotation_str);
+        log::info!(
+            "Selected Display: {}, Rotation: {}°",
+            display_type,
+            rotation_str
         );
-        // The ATM is useless without a display — reject coins (HIGH = disabled).
-        mosfet_pin.set_high().ok();
-        // Stay responsive and loggable instead of frozen; operator power-cycles
-        // after fixing the panel.
-        loop {
-            button_led.set_high().ok();
-            thread::sleep(Duration::from_millis(150));
-            button_led.set_low().ok();
-            thread::sleep(Duration::from_millis(1850));
-            log::error!("E-paper panel not responding — check display/wiring, then power-cycle.");
-        }
-    }
 
-    log::info!("Initializing e-paper display...");
-    let mut display: Box<dyn AtmDisplay<SpiDeviceDriver<'static, SpiDriver>, Delay>> =
-        match display_type.as_str() {
+        // Guard against a missing/faulty panel hanging the ATM forever in the driver's
+        // (timeout-less) busy-wait. A healthy SSD16xx panel drives its active-HIGH BUSY
+        // line LOW shortly after a hardware reset; Epd2in13::new() waits on BUSY
+        // immediately after reset, so a stuck-HIGH BUSY (panel missing/unseated/faulty)
+        // would block the constructor forever and silently freeze the ATM. Reset the
+        // panel ourselves (waking it from any prior deep sleep) and wait, bounded, for
+        // BUSY to settle LOW.
+        let display_ready = {
+            let _ = rst.set_high();
+            thread::sleep(Duration::from_millis(10));
+            let _ = rst.set_low();
+            thread::sleep(Duration::from_millis(10));
+            let _ = rst.set_high();
+            thread::sleep(Duration::from_millis(200));
+            // A healthy panel releases BUSY within tens of ms; 5s is a generous ceiling.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while busy.is_high() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            busy.is_low()
+        };
+        if !display_ready {
+            log::error!(
+                "E-paper panel not responding: BUSY (GPIO of selected board) stuck HIGH \
+                 after reset. Check the display is seated/connected and powered, and that \
+                 the configured display type matches the hardware. Skipping display init \
+                 to avoid a silent hang."
+            );
+            // The ATM is useless without a display — reject coins (HIGH = disabled).
+            mosfet_pin.set_high().ok();
+            // Stay responsive and loggable instead of frozen; operator power-cycles
+            // after fixing the panel.
+            loop {
+                button_led.set_high().ok();
+                thread::sleep(Duration::from_millis(150));
+                button_led.set_low().ok();
+                thread::sleep(Duration::from_millis(1850));
+                log::error!(
+                    "E-paper panel not responding — check display/wiring, then power-cycle."
+                );
+            }
+        }
+
+        log::info!("Initializing e-paper display...");
+        let display: Box<dyn AtmDisplay<DisplaySpi, Delay>> = match display_type.as_str() {
             "GxEPD2_270" => {
                 let epd = Epd2in7::new(&mut spi, busy, dc, rst, &mut delay, None).unwrap();
                 Box::new(display::Display2in7BwWrapper { epd, rotation })
@@ -243,7 +282,26 @@ fn main() {
                 Box::new(display::Display1in54Wrapper { epd, rotation })
             }
         };
-    log::info!("E-paper display initialized successfully");
+        log::info!("E-paper display initialized successfully");
+
+        let input: Box<dyn UserInput> = Box::new(ButtonInput::new(button_pin, button_led));
+        (spi, display, input)
+    };
+
+    #[cfg(feature = "jc3248")]
+    let (mut spi, mut display, mut input): (
+        DisplaySpi,
+        Box<dyn AtmDisplay<DisplaySpi, Delay>>,
+        Box<dyn UserInput>,
+    ) = {
+        log::info!("Initializing JC3248W535C touchscreen...");
+        let disp = display::Jc3248Display::new();
+        let touch = disp.touch;
+        let display: Box<dyn AtmDisplay<DisplaySpi, Delay>> = Box::new(disp);
+        let input: Box<dyn UserInput> = Box::new(crate::input::TouchInput::new(touch));
+        log::info!("JC3248 touchscreen initialized");
+        (crate::display::NoSpi, display, input)
+    };
 
     // --- OrangeClock: spawn background fetcher on Core 0 ---
     let shared_mempool_data = if let Some(ref oc) = oc_config {
@@ -271,14 +329,32 @@ fn main() {
     // Track accumulated amount
     let mut current_amount_cents: u64 = 0;
 
+    // TEMPORARY: with the `screen_test` feature, tap the screen to cycle through all
+    // screens instead of running the coin/withdraw state machine. Remove before release.
+    #[cfg(feature = "screen_test")]
+    screen_test::run(
+        &mut *display,
+        &mut *input,
+        &mut spi,
+        &mut delay,
+        &lnbits_connection.currency,
+    );
+
     loop {
         match app_state {
             AppState::Idle => {
                 log::info!("State: Idle");
-                button_led.set_high().unwrap();
+                input.set_led(true);
 
                 if let (Some(ref shared_data), Some(ref oc)) = (&shared_mempool_data, &oc_config) {
                     // === OrangeClock idle loop ===
+                    // Re-enable the acceptor: wait_for_event/check_for_coin leave it
+                    // disabled once a transaction completes, and this loop polls
+                    // check_for_coin directly (which never re-enables it) — without
+                    // this the OrangeClock ATM physically rejects every coin after
+                    // its first completed withdrawal until reboot.
+                    coin_detector.set_accepting(true);
+
                     // Show initial screen: OrangeClock data if available, else home screen
                     let mut last_data: Option<mempool::MempoolData> = None;
                     if let Ok(guard) = shared_data.lock() {
@@ -295,10 +371,8 @@ fn main() {
                         ) {
                             log::error!("Display orangeclock error: {}", e);
                         }
-                    } else {
-                        if let Err(e) = display.home_screen(&mut spi, &mut delay) {
-                            log::error!("Display home_screen error: {}", e);
-                        }
+                    } else if let Err(e) = display.home_screen(&mut spi, &mut delay) {
+                        log::error!("Display home_screen error: {}", e);
                     }
 
                     let mut atm_screen_until: Option<Instant> = None;
@@ -312,15 +386,15 @@ fn main() {
                             break;
                         }
 
-                        if button_pin.is_low() {
+                        if input.is_active() {
                             log::info!("Button pressed in OrangeClock Idle");
-                            let press_count = count_rapid_presses(&button_pin);
+                            let press_count = input.count_rapid_activations();
                             if press_count >= CLEAN_PRESS_THRESHOLD {
                                 log::info!("Screen clean triggered ({} presses)", press_count);
-                                button_led.set_low().unwrap();
+                                input.set_led(false);
                                 let _ = display.clean(&mut spi, &mut delay);
                                 thread::sleep(Duration::from_secs(30));
-                                button_led.set_high().unwrap();
+                                input.set_led(true);
                                 last_clean = Instant::now();
                             }
                             let _ = display.home_screen(&mut spi, &mut delay);
@@ -380,40 +454,39 @@ fn main() {
                         log::error!("Display home_screen error: {}", e);
                     }
 
-                    let idle_start = Instant::now();
-                    loop {
-                        if idle_start.elapsed().as_secs() > IDLE_REFRESH_SECS {
+                    // Bounded wait so the periodic anti-ghosting refresh fires
+                    // on a quiet ATM; every arm falls through to the outer loop,
+                    // which re-enters Idle and redraws the home screen.
+                    match coin_detector
+                        .wait_for_event(Duration::from_secs(IDLE_REFRESH_SECS), || {
+                            input.is_active()
+                        }) {
+                        None => {
                             log::info!("12h idle refresh");
                             let _ = display.clean(&mut spi, &mut delay);
                             thread::sleep(Duration::from_secs(10));
-                            break; // Re-enter Idle which redraws home_screen
                         }
-
-                        match coin_detector.wait_for_event(|| button_pin.is_low()) {
-                            coins::CoinInteraction::Button => {
-                                log::info!("Button pressed in Idle");
-                                let press_count = count_rapid_presses(&button_pin);
-                                if press_count >= CLEAN_PRESS_THRESHOLD {
-                                    log::info!("Screen clean triggered ({} presses)", press_count);
-                                    button_led.set_low().unwrap();
-                                    let _ = display.clean(&mut spi, &mut delay);
-                                    thread::sleep(Duration::from_secs(30));
-                                    let _ = display.home_screen(&mut spi, &mut delay);
-                                }
-                                break;
+                        Some(coins::CoinInteraction::Button) => {
+                            log::info!("Button pressed in Idle");
+                            let press_count = input.count_rapid_activations();
+                            if press_count >= CLEAN_PRESS_THRESHOLD {
+                                log::info!("Screen clean triggered ({} presses)", press_count);
+                                input.set_led(false);
+                                let _ = display.clean(&mut spi, &mut delay);
+                                thread::sleep(Duration::from_secs(30));
+                                let _ = display.home_screen(&mut spi, &mut delay);
                             }
-                            coins::CoinInteraction::Coin(val) => {
-                                current_amount_cents = val;
-                                app_state = AppState::CountingCoins(current_amount_cents);
-                                break;
-                            }
+                        }
+                        Some(coins::CoinInteraction::Coin(val)) => {
+                            current_amount_cents = val;
+                            app_state = AppState::CountingCoins(current_amount_cents);
                         }
                     }
                 }
             }
             AppState::CountingCoins(amount) => {
                 log::info!("State: CountingCoins - {}", amount);
-                button_led.set_low().unwrap();
+                input.set_led(false);
 
                 if let Err(e) = display.show_inserted_amount(
                     &mut spi,
@@ -423,26 +496,26 @@ fn main() {
                     log::error!("Display amount error: {}", e);
                 }
 
-                coin_detector.set_accepting(true);
-                button_led.set_high().unwrap(); // LED ON — ready for next coin
+                input.set_led(true); // LED ON — ready for next coin (wait_for_event re-enables the acceptor)
 
-                let mut last_coin_time = Instant::now();
                 loop {
-                    if last_coin_time.elapsed().as_secs() > COIN_TIMEOUT_SECS {
-                        log::info!("Coin timeout, auto-proceeding to withdrawal");
-                        app_state = AppState::WithdrawReady(current_amount_cents);
-                        break;
-                    }
-
-                    match coin_detector.wait_for_event(|| button_pin.is_low()) {
-                        coins::CoinInteraction::Button => {
+                    // The timeout window restarts after every accepted coin.
+                    match coin_detector
+                        .wait_for_event(Duration::from_secs(COIN_TIMEOUT_SECS), || {
+                            input.is_active()
+                        }) {
+                        None => {
+                            log::info!("Coin timeout, auto-proceeding to withdrawal");
+                            app_state = AppState::WithdrawReady(current_amount_cents);
+                            break;
+                        }
+                        Some(coins::CoinInteraction::Button) => {
                             log::info!("Button pressed - Finishing deposit");
                             app_state = AppState::WithdrawReady(current_amount_cents);
                             break;
                         }
-                        coins::CoinInteraction::Coin(val) => {
+                        Some(coins::CoinInteraction::Coin(val)) => {
                             current_amount_cents += val;
-                            last_coin_time = Instant::now();
                             log::info!("Added {}, Total: {}", val, current_amount_cents);
                             if let Err(e) = display.show_inserted_amount(
                                 &mut spi,
@@ -451,7 +524,7 @@ fn main() {
                             ) {
                                 log::error!("Display amount error: {}", e);
                             }
-                            button_led.set_high().unwrap(); // LED ON — ready for next coin
+                            input.set_led(true); // LED ON — ready for next coin
                         }
                     }
                 }
@@ -471,7 +544,7 @@ fn main() {
                 let start_time = Instant::now();
                 let mut led_on = false;
                 loop {
-                    if button_pin.is_low() {
+                    if input.is_active() {
                         log::info!("Button pressed - Resetting");
                         current_amount_cents = 0;
                         app_state = AppState::Idle;
@@ -489,11 +562,7 @@ fn main() {
                     let should_be_on = elapsed.as_millis() % 1000 < 500;
                     if should_be_on != led_on {
                         led_on = should_be_on;
-                        if led_on {
-                            button_led.set_high().unwrap();
-                        } else {
-                            button_led.set_low().unwrap();
-                        }
+                        input.set_led(should_be_on);
                     }
 
                     thread::sleep(Duration::from_millis(100));

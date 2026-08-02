@@ -1,11 +1,12 @@
 Wiring & Pinout
 ===============
 
-The firmware supports two board profiles, selected during setup: **Generic** (a
-normal ESP32 dev board with a separate e-paper display) and **Waveshare** (the
-Waveshare ESP32 board with an integrated e-paper driver). The coin acceptor,
-MOSFET and button pins are the same on both profiles; only the display SPI and
-control pins differ.
+The firmware supports three boards: **Generic** (a normal ESP32 dev board with
+a separate e-paper display), **Waveshare** (the Waveshare ESP32 board with an
+integrated e-paper driver) and the **JC3248W535C** (an ESP32-S3 board with an
+integrated 3.5" touchscreen). Generic and Waveshare differ only in the display
+SPI and control pins; the JC3248W535C needs far less wiring — see its section
+below and skip the display and button sections.
 
 .. note::
 
@@ -55,35 +56,59 @@ Coin acceptor & MOSFET
 ----------------------
 
 The MOSFET module lets the firmware block or enable the coin acceptor at the
-right moments. These pins are identical on both board profiles.
+right moments.
 
 .. list-table::
    :header-rows: 1
-   :widths: 60 40
+   :widths: 50 25 25
 
    * - Signal
-     - ESP32 GPIO
+     - Generic / Waveshare (GPIO)
+     - JC3248W535C (GPIO)
    * - Coin acceptor "Coin" pin
      - 17
+     - 18
    * - MOSFET control pin (gate)
      - 16
+     - 17
    * - MOSFET GND pin
+     - GND
      - GND
 
 Wiring notes:
 
-- For the **Coin → GPIO 17** connection, use a cable that is as short as possible.
+- For the **Coin** signal connection, use a cable that is as short as possible.
 - Short-circuit the two pins below the switch on the coin acceptor with the
   MOSFET on *GND IN* and *GND OUT*.
-- Connect the MOSFET GND pin to the ESP32 GND and the control pin to GPIO 16.
+- Connect the MOSFET GND pin to the board's GND and the control pin to the coin
+  acceptor's blocking-MOSFET GPIO from the table.
+- Give the board, the step-up converter and the coin acceptor one common ground.
 
 See :doc:`coin-acceptor` for programming the acceptor itself.
+
+JC3248W535C touchscreen
+-----------------------
+
+On this board the display, the touch input (which replaces the push button) and
+the BOOT button are integrated — the two GPIOs above and GND are the **only**
+wires. They sit on the 4-pin side connector, which exists twice with identical
+pinout (P3 with 1.25 mm pitch, P4 with 1.0 mm); every pin is labelled on the
+silkscreen: ``GND / 3V3 / IO17 / IO18``. The ``3V3`` pin stays unconnected.
+Power the board through its USB-C port.
+
+.. warning::
+
+   The third 4-pin connector **P1** (next to the USB-C port) carries
+   **+5 V** / TX / RX / GND and has the same 1.25 mm pitch as P3, so a P3
+   harness plugs right into it — with 5 V where GND is expected. Prefer the
+   smaller P4 connector for the harness, or mark the plug.
 
 LED push button
 ---------------
 
-The illuminated push button triggers the withdrawal. These pins are identical on
-both board profiles.
+The illuminated push button triggers the withdrawal (Generic and Waveshare
+boards only — on the JC3248W535C, tapping the touchscreen replaces it). These
+pins are identical on both classic board profiles.
 
 .. list-table::
    :header-rows: 1

@@ -15,6 +15,11 @@ All the parts are available on eBay and AliExpress. In total, budget around
      - Any "normal" ESP32 dev board should do the job. A Waveshare ESP32 driver
        board is also supported (see :doc:`hardware/wiring`).
      - `Example <https://web.archive.org/web/20231202141343/https://www.berrybase.de/en/esp32-nodemcu-development-board>`__
+   * - *or:* Guition JC3248W535C 3.5" touch board (ESP32-S3)
+     - All-in-one alternative that replaces the ESP32 board, the e-paper display
+       **and** the push button with a 3.5" capacitive touchscreen (see
+       :doc:`hardware/wiring`).
+     - `Details <https://github.com/AxelHamburch/ZapBox/blob/main/docs/touch-3.5.md>`__
    * - DC-DC step-up boost converter (LM2587S, 5 V → 12 V)
      - Powers the coin acceptor, which runs on 12 V.
      - `Example <https://de.aliexpress.com/item/32834930982.html>`__

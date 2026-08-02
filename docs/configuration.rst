@@ -26,7 +26,10 @@ memory; on first boot it starts a WiFi access point where you enter that string.
 
 - Connect to the ``LightningATM`` WiFi network.
 - Open `http://atm.local <http://atm.local>`_ in your browser.
-- Paste the FOSSA connection string and save.
+- Paste the FOSSA connection string, pick your board and display type, and save.
+
+(The JC3248W535C touchscreen shows these connection instructions on its screen
+while the portal is active.)
 
 .. figure:: assets/wallet-config/wallet_settings_02.png
    :width: 90%
@@ -45,7 +48,7 @@ Optional: BlockClock idle display
 ---------------------------------
 
 The firmware can show Bitcoin network data (block height, price, fees,
-difficulty, mempool stats) on the e-paper display while the ATM is idle — the
+difficulty, mempool stats) on the display while the ATM is idle — the
 "BlockClock" mode, fetched in the background from mempool.space. This requires a
 WiFi network with internet access and is configured in the same portal. It is
 purely a display feature and does not affect offline withdrawals.

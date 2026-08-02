@@ -34,6 +34,21 @@ Clone the repository and build:
 
 ``cargo run`` uses the ``espflash`` runner configured in ``.cargo/config.toml``.
 
+JC3248W535C touchscreen (ESP32-S3)
+----------------------------------
+
+The touchscreen board uses a different chip and a feature flag, so pass both
+explicitly (``espup install`` above already covers the ESP32-S3 toolchain):
+
+.. code-block:: bash
+
+   cargo run --release --features jc3248 --target xtensa-esp32s3-espidf
+
+.. tip::
+
+   If no serial port shows up or flashing fails, hold the board's BOOT button
+   while plugging in the USB cable to force the bootloader.
+
 .. note::
 
    The flash step erases the NVS config partition, so the device returns to the

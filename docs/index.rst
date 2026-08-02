@@ -4,8 +4,8 @@ Offline Bitcoin ATM
 A Bitcoin ATM (coins only) with Lightning Network support, running **fully
 offline** on an ESP32. It accepts physical euro coins through a coin acceptor,
 generates an LNURL-withdraw QR code locally — no internet connection required for
-operation — and shows it on an e-paper display for the user to scan with any
-Lightning wallet.
+operation — and shows it on an e-paper display (or, on the JC3248W535C variant, a
+3.5" touchscreen) for the user to scan with any Lightning wallet.
 
 The Lightning Network is a second-layer protocol on top of Bitcoin that enables
 trustless transactions with instant settlement and cheap fees.

@@ -2,7 +2,9 @@ Web Flasher
 ===========
 
 You can flash the firmware directly from your browser — no toolchain, no
-``cargo``, nothing to install.
+``cargo``, nothing to install. It serves both supported firmwares — the classic
+ESP32 (e-paper) build and the JC3248W535C touchscreen (ESP32-S3) build — and
+automatically picks the right one for the connected chip.
 
 .. note::
 

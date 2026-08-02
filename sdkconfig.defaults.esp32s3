@@ -1,0 +1,11 @@
+# ESP32-S3 (JC3248W535C) — applied in addition to sdkconfig.defaults (which
+# already provides the enlarged main-task stack). esp-idf-sys auto-loads
+# sdkconfig.defaults.<MCU> when present.
+
+# Enable PSRAM for the ~300 KB Slint RGB565 framebuffer (480*320*2 = 307200 B).
+# CONFIRM ON HARDWARE: most JC3248W535C units are Octal PSRAM; if the board is
+# Quad PSRAM, switch CONFIG_SPIRAM_MODE_OCT -> CONFIG_SPIRAM_MODE_QUAD.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y

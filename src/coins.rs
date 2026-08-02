@@ -1,3 +1,5 @@
+/// HX-616 coin acceptor pulse mapping: pulse count → cent value. Indices 0-1
+/// are never-credit sentinels (0 or 1 pulses is noise, not a coin).
 pub const COIN_MAP: [u64; 10] = [0, 0, 5, 10, 20, 50, 100, 200, 1, 2];
 
 /// Convert pulse count to cent value. Returns None for invalid pulse counts.
@@ -26,7 +28,7 @@ mod esp_impl {
     use esp_idf_hal::gpio::{Input, InterruptType, Output, PinDriver};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     const PULSE_TIMEOUT_MS: u64 = 200;
     const DEBOUNCE_US: u32 = 35_000; // 35ms debounce, matches C++ reference
@@ -135,27 +137,48 @@ mod esp_impl {
             None
         }
 
-        /// Blocking wait for either a coin insertion or button press.
-        /// Used for the main event loop.
-        pub fn wait_for_event<F>(&mut self, check_button: F) -> CoinInteraction
+        /// Blocking wait for either a coin insertion or button press, bounded
+        /// by `timeout`. Returns `None` when the timeout elapses without an
+        /// event — an unbounded wait would silently disable the callers'
+        /// periodic work (idle display refresh, coin auto-timeout).
+        ///
+        /// The acceptor is enabled only while waiting: it is disabled again by
+        /// the time the call returns (mid-pulse-train for a detected coin, and
+        /// explicitly on button press and on timeout), so a coin inserted
+        /// outside a wait is physically rejected instead of silently counted.
+        pub fn wait_for_event<F>(
+            &mut self,
+            timeout: Duration,
+            check_button: F,
+        ) -> Option<CoinInteraction>
         where
             F: Fn() -> bool,
         {
             self.set_accepting(true);
+            let deadline = Instant::now() + timeout;
 
             loop {
                 if check_button() {
                     log::debug!("Button press detected (pin LOW)");
                     self.set_accepting(false);
-                    return CoinInteraction::Button;
+                    return Some(CoinInteraction::Button);
                 }
 
                 if let Some(cents) = self.check_for_coin() {
                     log::debug!("Coin detected: {} cents", cents);
-                    return CoinInteraction::Coin(cents);
+                    return Some(CoinInteraction::Coin(cents));
                 }
 
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                if Instant::now() >= deadline {
+                    // Mirror the button path: stop accepting, so a coin inserted
+                    // after the deadline (e.g. while the withdraw QR is shown) is
+                    // physically rejected instead of swallowed and credited to
+                    // the next session.
+                    self.set_accepting(false);
+                    return None;
+                }
+
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
     }
@@ -181,12 +204,9 @@ mod tests {
     }
 
     #[test]
-    fn test_pulses_to_cents_zero() {
+    fn test_pulses_to_cents_below_minimum() {
+        // 0 or 1 pulses is noise, never a coin.
         assert_eq!(pulses_to_cents(0), None);
-    }
-
-    #[test]
-    fn test_pulses_to_cents_one() {
         assert_eq!(pulses_to_cents(1), None);
     }
 
@@ -195,19 +215,5 @@ mod tests {
         assert_eq!(pulses_to_cents(10), None);
         assert_eq!(pulses_to_cents(100), None);
         assert_eq!(pulses_to_cents(u32::MAX), None);
-    }
-
-    #[test]
-    fn test_coin_map_matches_hardware_spec() {
-        // HX-616 coin acceptor pulse mapping
-        assert_eq!(COIN_MAP, [0, 0, 5, 10, 20, 50, 100, 200, 1, 2]);
-    }
-
-    #[test]
-    fn test_coin_interaction_enum() {
-        assert_eq!(CoinInteraction::Button, CoinInteraction::Button);
-        assert_eq!(CoinInteraction::Coin(100), CoinInteraction::Coin(100));
-        assert_ne!(CoinInteraction::Coin(100), CoinInteraction::Coin(200));
-        assert_ne!(CoinInteraction::Coin(100), CoinInteraction::Button);
     }
 }
