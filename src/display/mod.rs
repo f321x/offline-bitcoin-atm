@@ -1,8 +1,8 @@
-// The e-paper drivers/wrappers and `parse_rotation` are only reachable from the
-// classic e-paper init path. The jc3248 build drives a QSPI touch panel via the
-// vendor driver and never touches them, so gate them out there to keep that build
-// free of dead-code warnings. `rendering` stays compiled in both builds because
-// the jc3248 panel reuses its `format_*` helpers.
+// The e-paper drivers/wrappers, `rendering`, and `parse_rotation` are only
+// reachable from the classic e-paper init path. The jc3248 build drives a QSPI
+// touch panel via the vendor driver and never touches them, so gate them out
+// there to keep that build free of dead-code warnings. (The `format_*` string
+// helpers both builds share live in `crate::util`.)
 #[cfg(not(feature = "jc3248"))]
 mod epd1in54;
 #[cfg(not(feature = "jc3248"))]
@@ -11,6 +11,7 @@ mod epd2in13;
 mod epd2in7_bw;
 #[cfg(not(feature = "jc3248"))]
 mod epd2in7_tricolor;
+#[cfg(not(feature = "jc3248"))]
 mod rendering;
 
 #[cfg(feature = "jc3248")]

@@ -67,6 +67,52 @@ pub fn generate_qrcode(data: &str) -> Result<Vec<Vec<bool>>, qrcode::types::QrEr
     Ok(matrix)
 }
 
+/// Format an integer with `,` thousands separators (e.g. `1234567` → `"1,234,567"`).
+/// Shared by the e-paper OrangeClock rows and the JC3248 Slint tiles.
+pub fn format_thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut result = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            result.push(',');
+        }
+        result.push(ch);
+    }
+    result
+}
+
+/// Format the three recommended fee tiers as `fastest/half-hour/hour` in sat/vB.
+/// Shared so the e-paper and the JC3248 touchscreen render identical text.
+pub fn format_fees(fastest: u32, half_hour: u32, hour: u32) -> String {
+    format!("{}/{}/{}", fastest, half_hour, hour)
+}
+
+/// Parse a value from URL-encoded form data (`key=value&key2=value2`), as
+/// submitted by the WiFi config portal. `'+'` must be decoded to a space
+/// BEFORE percent-decoding so an encoded literal plus (`%2B`) survives —
+/// LNBits secrets and WiFi passwords routinely contain such characters.
+pub fn parse_form_value(body: &str, key: &str) -> Option<String> {
+    let prefix = format!("{}=", key);
+    for pair in body.split('&') {
+        if let Some(value) = pair.strip_prefix(&prefix) {
+            // application/x-www-form-urlencoded encodes spaces as '+',
+            // but percent-encoding only handles %XX sequences.
+            let plus_decoded = value.replace('+', " ");
+            return Some(
+                percent_encoding::percent_decode_str(&plus_decoded)
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    None
+}
+
+/// Check if a checkbox form field is present (checked)
+pub fn is_checkbox_checked(body: &str, key: &str) -> bool {
+    parse_form_value(body, key).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +213,50 @@ mod tests {
         assert_eq!(conn.base_url, "https://example.com/api/v1/lnurl");
         assert_eq!(conn.atm_secret, "secret");
         assert_eq!(conn.currency, "USD");
+    }
+
+    // --- format_thousands ---
+
+    #[test]
+    fn test_format_thousands() {
+        assert_eq!(format_thousands(0), "0");
+        assert_eq!(format_thousands(999), "999");
+        assert_eq!(format_thousands(1000), "1,000");
+        assert_eq!(format_thousands(100_000), "100,000");
+        assert_eq!(format_thousands(1_234_567), "1,234,567");
+        assert_eq!(format_thousands(u64::MAX), "18,446,744,073,709,551,615");
+    }
+
+    // --- config-portal form parsing ---
+
+    #[test]
+    fn test_parse_form_value_decoding_order() {
+        // '+' must become a space BEFORE percent-decoding, so an encoded
+        // literal '+' (%2B) survives; reversed order would corrupt it to ' '.
+        assert_eq!(parse_form_value("k=a%2Bb", "k").as_deref(), Some("a+b"));
+        assert_eq!(parse_form_value("k=a+b", "k").as_deref(), Some("a b"));
+        assert_eq!(parse_form_value("k=%C3%A9", "k").as_deref(), Some("é"));
+    }
+
+    #[test]
+    fn test_parse_form_value_key_anchoring() {
+        // 'ssid' must not match the longer 'oc_ssid' key — the portal form
+        // contains both. Each '&'-pair must match on its full key prefix.
+        assert_eq!(
+            parse_form_value("oc_ssid=x&ssid=y", "ssid").as_deref(),
+            Some("y")
+        );
+        assert_eq!(parse_form_value("a=1&b=2", "c"), None);
+        // Only the first '=' separates key and value; later ones are data.
+        assert_eq!(parse_form_value("k=a=b", "k").as_deref(), Some("a=b"));
+    }
+
+    #[test]
+    fn test_checkbox_semantics() {
+        // A checked box posts its key (with any value, even empty); an
+        // unchecked box is absent from the body entirely.
+        assert!(is_checkbox_checked("oc_enabled=on&x=1", "oc_enabled"));
+        assert!(is_checkbox_checked("oc_enabled=", "oc_enabled"));
+        assert!(!is_checkbox_checked("x=1", "oc_enabled"));
     }
 }

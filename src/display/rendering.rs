@@ -1,8 +1,7 @@
-// The drawing helpers below (QR, OrangeClock layout) are only used by the e-paper
-// display wrappers; the jc3248 touchscreen renders via Slint and only reuses the
-// `format_*` string helpers further down. Gate the e-paper-only imports and
-// functions so the jc3248 build sees no dead code.
-#[cfg(not(feature = "jc3248"))]
+// Drawing helpers (QR, OrangeClock layout) for the e-paper display wrappers.
+// The whole module is gated to the classic e-paper build at its declaration in
+// `super` (the jc3248 touchscreen renders via Slint and shares only the
+// `crate::util::format_*` string helpers).
 use embedded_graphics::{
     geometry::Size,
     image::{Image, ImageRaw},
@@ -11,15 +10,12 @@ use embedded_graphics::{
     primitives::{PrimitiveStyle, Rectangle},
     text::Text,
 };
-#[cfg(not(feature = "jc3248"))]
 use epd_waveshare::prelude::*;
 
-#[cfg(not(feature = "jc3248"))]
 use crate::mempool::{self, DisplayItems, MempoolData, PriceCurrency};
-#[cfg(not(feature = "jc3248"))]
 use crate::orangeclock_icons::{self, IconSize, OrangeClockItem};
+use crate::util::{format_fees, format_thousands};
 
-#[cfg(not(feature = "jc3248"))]
 pub(super) fn draw_qr<D: DrawTarget<Color = Color>>(
     display: &mut D,
     matrix: &[Vec<bool>],
@@ -46,32 +42,12 @@ pub(super) fn draw_qr<D: DrawTarget<Color = Color>>(
     Ok(())
 }
 
-pub(crate) fn format_thousands(n: u64) -> String {
-    let s = n.to_string();
-    let mut result = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            result.push(',');
-        }
-        result.push(ch);
-    }
-    result
-}
-
-/// Format the three recommended fee tiers as `fastest/half-hour/hour` in sat/vB.
-/// Shared so the e-paper and the JC3248 touchscreen render identical text.
-pub(crate) fn format_fees(fastest: u32, half_hour: u32, hour: u32) -> String {
-    format!("{}/{}/{}", fastest, half_hour, hour)
-}
-
-#[cfg(not(feature = "jc3248"))]
 pub(super) struct OrangeClockRow {
     pub(super) item: OrangeClockItem,
     pub(super) text: String,
 }
 
 /// Build structured rows for OrangeClock display.
-#[cfg(not(feature = "jc3248"))]
 pub(super) fn orangeclock_rows(
     data: &MempoolData,
     items: &DisplayItems,
@@ -152,7 +128,6 @@ pub(super) fn orangeclock_rows(
 }
 
 /// Draw OrangeClock rows centered on screen with icons and text.
-#[cfg(not(feature = "jc3248"))]
 pub(super) fn draw_orangeclock_layout<D: DrawTarget<Color = Color>>(
     display: &mut D,
     rows: &[OrangeClockRow],
