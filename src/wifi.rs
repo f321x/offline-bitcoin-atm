@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::mempool::{DisplayItems, OrangeClockConfig, PriceCurrency};
-use crate::util::LNBitsConnection;
+use crate::util::{is_checkbox_checked, parse_form_value, LNBitsConnection};
 
 // Also shown on the JC3248 touchscreen's setup screen (via `set_ap_ssid`).
 pub(crate) const AP_SSID: &str = "LightningATM";
@@ -169,29 +169,6 @@ pub fn start_config_portal(config: &mut Config) -> ! {
     loop {
         std::thread::sleep(Duration::from_secs(1));
     }
-}
-
-/// Parse a value from URL-encoded form data (key=value&key2=value2)
-fn parse_form_value(body: &str, key: &str) -> Option<String> {
-    let prefix = format!("{}=", key);
-    for pair in body.split('&') {
-        if let Some(value) = pair.strip_prefix(&prefix) {
-            // application/x-www-form-urlencoded encodes spaces as '+',
-            // but percent-encoding only handles %XX sequences.
-            let plus_decoded = value.replace('+', " ");
-            return Some(
-                percent_encoding::percent_decode_str(&plus_decoded)
-                    .decode_utf8_lossy()
-                    .into_owned(),
-            );
-        }
-    }
-    None
-}
-
-/// Check if a checkbox form field is present (checked)
-fn is_checkbox_checked(body: &str, key: &str) -> bool {
-    parse_form_value(body, key).is_some()
 }
 
 /// Parse OrangeClock configuration from form submission

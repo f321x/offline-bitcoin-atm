@@ -520,6 +520,28 @@ mod tests {
     }
 
     #[test]
+    fn test_realistic_lnurl_fits_pinned_qr_version() {
+        // generate_qrcode pins QR Version 6 (util.rs). Its byte-mode capacity
+        // at EC L is only 134 chars — a realistic LNURL (~175 chars) fits
+        // solely because bech32's UPPERCASE output lands in the larger QR
+        // alphanumeric mode (195 chars). This pins both choices together: a
+        // lowercase bech32 change or a lower version pin would make the ATM
+        // fail at payout time with "Failed to generate QR code".
+        let base_url = "https://demo.lnbits.com/fossa/api/v1/lnurl/AbCdE";
+        let lnurl = make_lnurl(base_url, "atm_secret_key_1234567890", 9999);
+        assert!(
+            lnurl.len() > 134,
+            "test URL too short to pin the alphanumeric-mode requirement (len {})",
+            lnurl.len()
+        );
+        assert!(
+            crate::util::generate_qrcode(&lnurl).is_ok(),
+            "LNURL of len {} must fit the pinned QR version",
+            lnurl.len()
+        );
+    }
+
+    #[test]
     fn test_full_roundtrip_decrypt() {
         use cbc::Decryptor;
         use cipher::BlockDecryptMut;

@@ -22,10 +22,9 @@ use slint::{PlatformError, Rgb8Pixel, SharedPixelBuffer};
 
 use esp_idf_hal::delay::Delay;
 
-use crate::display::rendering::{format_fees, format_thousands};
 use crate::display::{AtmDisplay, NoSpi};
 use crate::mempool::{self, DisplayItems, MempoolData, PriceCurrency};
-use crate::util::generate_qrcode;
+use crate::util::{format_fees, format_thousands, generate_qrcode};
 
 slint::include_modules!(); // generated AppWindow + AtmScreen
 
