@@ -66,8 +66,10 @@ pub fn start_config_portal(config: &mut Config) -> ! {
 
     let (tx, rx) = mpsc::sync_channel::<String>(1);
 
-    let mut http_config = HttpConfig::default();
-    http_config.stack_size = 10240;
+    let http_config = HttpConfig {
+        stack_size: 10240,
+        ..Default::default()
+    };
     let mut server = EspHttpServer::new(&http_config).unwrap();
 
     server
