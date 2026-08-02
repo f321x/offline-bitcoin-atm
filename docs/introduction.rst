@@ -4,8 +4,9 @@ Introduction
 The Offline Bitcoin ATM is a coin-operated Bitcoin Lightning ATM built around an
 ESP32 microcontroller. A user inserts physical euro coins; the firmware tallies
 their value and renders an `LNURL-withdraw <https://github.com/lnurl/luds>`_ QR
-code directly on the e-paper display. The user scans it with any Lightning wallet
-to withdraw the equivalent amount of bitcoin.
+code directly on the display — an e-paper panel, or the 3.5" touchscreen of the
+JC3248W535C board. The user scans it with any Lightning wallet to withdraw the
+equivalent amount of bitcoin.
 
 How it works offline
 --------------------
@@ -32,7 +33,8 @@ State machine
 
 The firmware runs a simple loop: it sits **idle** showing a welcome (or the
 optional BlockClock display), counts coins while they are being inserted, and once
-the user presses the button it shows the **withdraw** QR code. See
+the user presses the button (or taps the touchscreen) it shows the **withdraw**
+QR code. See
 :doc:`development/index` for the architecture.
 
 Gallery

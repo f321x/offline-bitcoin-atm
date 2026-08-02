@@ -15,7 +15,8 @@ How pulse counting works
 ------------------------
 
 The coin acceptor signals each recognised coin by emitting a number of pulses on
-its "Coin" line (wired to GPIO 17 — see :doc:`wiring`). The firmware counts those
+its "Coin" line (wired to the GPIO from the pin table in :doc:`wiring`). The
+firmware counts those
 pulses with a debounced interrupt and maps the pulse count to a cent value. When
 you program the acceptor, assign each coin a distinct pulse count so the firmware
 can tell them apart.
