@@ -348,6 +348,13 @@ fn main() {
 
                 if let (Some(ref shared_data), Some(ref oc)) = (&shared_mempool_data, &oc_config) {
                     // === OrangeClock idle loop ===
+                    // Re-enable the acceptor: wait_for_event/check_for_coin leave it
+                    // disabled once a transaction completes, and this loop polls
+                    // check_for_coin directly (which never re-enables it) — without
+                    // this the OrangeClock ATM physically rejects every coin after
+                    // its first completed withdrawal until reboot.
+                    coin_detector.set_accepting(true);
+
                     // Show initial screen: OrangeClock data if available, else home screen
                     let mut last_data: Option<mempool::MempoolData> = None;
                     if let Ok(guard) = shared_data.lock() {
