@@ -506,13 +506,13 @@ mod tests {
         assert!(s.contains("difficulty"));
 
         let parsed = DisplayItems::from_items_string(&s);
-        assert_eq!(parsed.block_height, true);
-        assert_eq!(parsed.price, true);
-        assert_eq!(parsed.moscow_time, false);
-        assert_eq!(parsed.fees, true);
-        assert_eq!(parsed.halving_countdown, false);
-        assert_eq!(parsed.difficulty_adjustment, true);
-        assert_eq!(parsed.mempool_size, false);
+        assert!(parsed.block_height);
+        assert!(parsed.price);
+        assert!(!parsed.moscow_time);
+        assert!(parsed.fees);
+        assert!(!parsed.halving_countdown);
+        assert!(parsed.difficulty_adjustment);
+        assert!(!parsed.mempool_size);
     }
 
     #[test]

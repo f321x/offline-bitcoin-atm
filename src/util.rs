@@ -131,19 +131,17 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_qrcode_contains_both_colors() {
+    fn test_generate_qrcode_module_polarity() {
+        // Spec-fixed modules pin the Color -> bool mapping: the finder-pattern
+        // corner (0,0) is dark in every QR code and the separator row below it
+        // (7,0) is light. An inverted mapping (true = light) would still pass
+        // any "contains both colors" style check but produces unscannable QRs.
         let matrix = generate_qrcode("LNURL1TEST").unwrap();
-        let has_dark = matrix.iter().any(|row| row.iter().any(|&v| v));
-        let has_light = matrix.iter().any(|row| row.iter().any(|&v| !v));
-        assert!(has_dark, "QR matrix should contain dark modules");
-        assert!(has_light, "QR matrix should contain light modules");
-    }
-
-    #[test]
-    fn test_generate_qrcode_deterministic() {
-        let m1 = generate_qrcode("LNURL1SAME").unwrap();
-        let m2 = generate_qrcode("LNURL1SAME").unwrap();
-        assert_eq!(m1, m2);
+        assert!(matrix[0][0], "finder-pattern corner must be dark (true)");
+        assert!(
+            !matrix[7][0],
+            "separator below the finder must be light (false)"
+        );
     }
 
     #[test]

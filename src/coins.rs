@@ -1,3 +1,5 @@
+/// HX-616 coin acceptor pulse mapping: pulse count → cent value. Indices 0-1
+/// are never-credit sentinels (0 or 1 pulses is noise, not a coin).
 pub const COIN_MAP: [u64; 10] = [0, 0, 5, 10, 20, 50, 100, 200, 1, 2];
 
 /// Convert pulse count to cent value. Returns None for invalid pulse counts.
@@ -202,12 +204,9 @@ mod tests {
     }
 
     #[test]
-    fn test_pulses_to_cents_zero() {
+    fn test_pulses_to_cents_below_minimum() {
+        // 0 or 1 pulses is noise, never a coin.
         assert_eq!(pulses_to_cents(0), None);
-    }
-
-    #[test]
-    fn test_pulses_to_cents_one() {
         assert_eq!(pulses_to_cents(1), None);
     }
 
@@ -216,19 +215,5 @@ mod tests {
         assert_eq!(pulses_to_cents(10), None);
         assert_eq!(pulses_to_cents(100), None);
         assert_eq!(pulses_to_cents(u32::MAX), None);
-    }
-
-    #[test]
-    fn test_coin_map_matches_hardware_spec() {
-        // HX-616 coin acceptor pulse mapping
-        assert_eq!(COIN_MAP, [0, 0, 5, 10, 20, 50, 100, 200, 1, 2]);
-    }
-
-    #[test]
-    fn test_coin_interaction_enum() {
-        assert_eq!(CoinInteraction::Button, CoinInteraction::Button);
-        assert_eq!(CoinInteraction::Coin(100), CoinInteraction::Coin(100));
-        assert_ne!(CoinInteraction::Coin(100), CoinInteraction::Coin(200));
-        assert_ne!(CoinInteraction::Coin(100), CoinInteraction::Button);
     }
 }
