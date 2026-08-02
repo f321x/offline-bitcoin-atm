@@ -49,6 +49,9 @@ jobs:
       - name: Build
         run: cargo build
 
+      - name: Clippy
+        run: cargo clippy -- -D warnings
+
   build-esp32s3:
     name: Build ESP32-S3 (JC3248)
     runs-on: ubuntu-latest
@@ -71,6 +74,17 @@ jobs:
 
       - name: Build
         run: cargo build --target xtensa-esp32s3-espidf --features jc3248
+
+      - name: Clippy
+        run: cargo clippy --target xtensa-esp32s3-espidf --features jc3248 -- -D warnings
+
+      # TEMPORARY: screen_test is a hardware bring-up feature (see Cargo.toml);
+      # drop these two steps together with the feature.
+      - name: Build (screen_test)
+        run: cargo build --target xtensa-esp32s3-espidf --features screen_test
+
+      - name: Clippy (screen_test)
+        run: cargo clippy --target xtensa-esp32s3-espidf --features screen_test -- -D warnings
 
   docs-build:
     name: Build Docs
