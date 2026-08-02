@@ -364,10 +364,8 @@ fn main() {
                         ) {
                             log::error!("Display orangeclock error: {}", e);
                         }
-                    } else {
-                        if let Err(e) = display.home_screen(&mut spi, &mut delay) {
-                            log::error!("Display home_screen error: {}", e);
-                        }
+                    } else if let Err(e) = display.home_screen(&mut spi, &mut delay) {
+                        log::error!("Display home_screen error: {}", e);
                     }
 
                     let mut atm_screen_until: Option<Instant> = None;
@@ -449,33 +447,32 @@ fn main() {
                         log::error!("Display home_screen error: {}", e);
                     }
 
-                    let idle_start = Instant::now();
-                    loop {
-                        if idle_start.elapsed().as_secs() > IDLE_REFRESH_SECS {
+                    // Bounded wait so the periodic anti-ghosting refresh fires
+                    // on a quiet ATM; every arm falls through to the outer loop,
+                    // which re-enters Idle and redraws the home screen.
+                    match coin_detector
+                        .wait_for_event(Duration::from_secs(IDLE_REFRESH_SECS), || {
+                            input.is_active()
+                        }) {
+                        None => {
                             log::info!("12h idle refresh");
                             let _ = display.clean(&mut spi, &mut delay);
                             thread::sleep(Duration::from_secs(10));
-                            break; // Re-enter Idle which redraws home_screen
                         }
-
-                        match coin_detector.wait_for_event(|| input.is_active()) {
-                            coins::CoinInteraction::Button => {
-                                log::info!("Button pressed in Idle");
-                                let press_count = input.count_rapid_activations();
-                                if press_count >= CLEAN_PRESS_THRESHOLD {
-                                    log::info!("Screen clean triggered ({} presses)", press_count);
-                                    input.set_led(false);
-                                    let _ = display.clean(&mut spi, &mut delay);
-                                    thread::sleep(Duration::from_secs(30));
-                                    let _ = display.home_screen(&mut spi, &mut delay);
-                                }
-                                break;
+                        Some(coins::CoinInteraction::Button) => {
+                            log::info!("Button pressed in Idle");
+                            let press_count = input.count_rapid_activations();
+                            if press_count >= CLEAN_PRESS_THRESHOLD {
+                                log::info!("Screen clean triggered ({} presses)", press_count);
+                                input.set_led(false);
+                                let _ = display.clean(&mut spi, &mut delay);
+                                thread::sleep(Duration::from_secs(30));
+                                let _ = display.home_screen(&mut spi, &mut delay);
                             }
-                            coins::CoinInteraction::Coin(val) => {
-                                current_amount_cents = val;
-                                app_state = AppState::CountingCoins(current_amount_cents);
-                                break;
-                            }
+                        }
+                        Some(coins::CoinInteraction::Coin(val)) => {
+                            current_amount_cents = val;
+                            app_state = AppState::CountingCoins(current_amount_cents);
                         }
                     }
                 }
@@ -492,26 +489,26 @@ fn main() {
                     log::error!("Display amount error: {}", e);
                 }
 
-                coin_detector.set_accepting(true);
-                input.set_led(true); // LED ON — ready for next coin
+                input.set_led(true); // LED ON — ready for next coin (wait_for_event re-enables the acceptor)
 
-                let mut last_coin_time = Instant::now();
                 loop {
-                    if last_coin_time.elapsed().as_secs() > COIN_TIMEOUT_SECS {
-                        log::info!("Coin timeout, auto-proceeding to withdrawal");
-                        app_state = AppState::WithdrawReady(current_amount_cents);
-                        break;
-                    }
-
-                    match coin_detector.wait_for_event(|| input.is_active()) {
-                        coins::CoinInteraction::Button => {
+                    // The timeout window restarts after every accepted coin.
+                    match coin_detector
+                        .wait_for_event(Duration::from_secs(COIN_TIMEOUT_SECS), || {
+                            input.is_active()
+                        }) {
+                        None => {
+                            log::info!("Coin timeout, auto-proceeding to withdrawal");
+                            app_state = AppState::WithdrawReady(current_amount_cents);
+                            break;
+                        }
+                        Some(coins::CoinInteraction::Button) => {
                             log::info!("Button pressed - Finishing deposit");
                             app_state = AppState::WithdrawReady(current_amount_cents);
                             break;
                         }
-                        coins::CoinInteraction::Coin(val) => {
+                        Some(coins::CoinInteraction::Coin(val)) => {
                             current_amount_cents += val;
-                            last_coin_time = Instant::now();
                             log::info!("Added {}, Total: {}", val, current_amount_cents);
                             if let Err(e) = display.show_inserted_amount(
                                 &mut spi,

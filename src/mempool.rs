@@ -16,6 +16,8 @@ pub struct OrangeClockConfig {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+// ISO 4217 currency codes are all-caps by definition.
+#[allow(clippy::upper_case_acronyms)]
 pub enum PriceCurrency {
     USD,
     EUR,
@@ -236,7 +238,7 @@ mod fetcher {
             let mut handle: esp_idf_svc::sys::TaskHandle_t = core::ptr::null_mut();
             let ret = esp_idf_svc::sys::xTaskCreatePinnedToCore(
                 Some(fetcher_task_entry),
-                b"oc_fetch\0".as_ptr(),
+                c"oc_fetch".as_ptr(),
                 16384, // 16KB: TLS handshake + HTTP + serde needs headroom
                 ctx_ptr,
                 5,
