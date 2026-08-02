@@ -21,11 +21,18 @@ Assembly order
 4. Connect the LED push button (:doc:`wiring`).
 5. Cross-check everything against the circuit diagram for your board below.
 
+.. note::
+
+   Building with the **JC3248W535C touchscreen board**? Steps 2 and 4 don't
+   apply — display and button are integrated. Only the coin acceptor and MOSFET
+   are wired (three wires total, see :doc:`wiring`).
+
 Circuit diagrams
 ----------------
 
 There are two wiring options depending on which ESP32 / display-driver
-combination you use.
+combination you use. (The JC3248W535C touchscreen build has no diagram — its
+handful of wires is fully described in :doc:`wiring`.)
 
 **1. Standard ESP32 with a separate display / driver board**
 

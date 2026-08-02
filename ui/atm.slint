@@ -1,0 +1,167 @@
+// UI font: Inter (variable, Latin subset — assets/fonts/, OFL licensed).
+// A VARIABLE font is required for font-weight to work with the software
+// renderer's pre-rendered glyphs: Slint embeds one glyph face per weight used,
+// but a *static* font is embedded as a single face and every font-weight
+// silently renders with it (i-slint-compiler 1.16, passes/embed_glyphs.rs).
+// Importing the file also makes the rendering independent of whatever fonts
+// happen to be installed on the build machine.
+import "../assets/fonts/InterVariable-Latin.ttf";
+
+export enum AtmScreen { home, amount, qr, orangeclock, setup }
+
+// One OrangeClock data tile: tracked-caps label above a large value, both
+// centered on a rounded dark card that stretches to fill the row.
+component OcTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: white;
+    background: #ffffff0a;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: #ffffff14;
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        Text {
+            text: root.label;
+            color: #9aa0aa;
+            font-size: 14px;
+            font-weight: 800;
+            letter-spacing: 2px;
+            horizontal-alignment: center;
+        }
+        // Two fixed-size variants instead of one Text with a computed size:
+        // the glyph embedder only collects LITERAL font-size values, so a
+        // ternary here would render at a size with no embedded glyphs.
+        if root.value.character-count <= 7: Text {
+            text: root.value;
+            color: root.value-color;
+            font-size: 30px;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+        if root.value.character-count > 7: Text {
+            text: root.value;
+            color: root.value-color;
+            font-size: 20px;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    width: 480px;
+    height: 320px;
+    // #080810 survives RGB565 quantization exactly (red/blue snap to multiples
+    // of ~8, green to ~4). The previous #0c0c0f came out of the panel with a
+    // green cast: 6-bit green kept 12 while 5-bit red/blue dropped to 8.
+    background: #080810;
+    default-font-family: "Inter Variable";
+    default-font-size: 18px;
+    default-font-weight: 500;
+
+    in property <AtmScreen> screen: AtmScreen.home;
+    // Config-portal AP name, set from Rust (wifi::AP_SSID) before the setup screen shows.
+    in property <string> ap-ssid: "";
+    in property <string> amount-text: "";
+    in property <image> qr-image;
+    in property <string> oc-price: "";
+    in property <string> oc-block: "";
+    in property <string> oc-fees: "";
+    in property <string> oc-moscow: "";
+
+    if screen == AtmScreen.home: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        // A fixed-size Image is start-aligned by a VerticalLayout on the cross
+        // axis, so wrap it in a full-width HorizontalLayout to center it.
+        HorizontalLayout {
+            alignment: center;
+            Image { source: @image-url("../assets/bitcoin.png"); width: 72px; height: 72px; }
+        }
+        Rectangle { height: 8px; }
+        Text { text: "Bitcoin ATM"; color: white; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: "Insert a coin to begin"; color: #9aa0aa; horizontal-alignment: center; }
+    }
+
+    if screen == AtmScreen.amount: VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        padding-left: 48px;
+        padding-right: 48px;
+        Text { text: "INSERTED"; color: #9aa0aa; font-size: 14px; font-weight: 800; letter-spacing: 3px; horizontal-alignment: center; }
+        Text { text: root.amount-text; color: white; font-size: 56px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: "Insert more coins, or touch the screen to get your Bitcoin"; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
+    }
+
+    if screen == AtmScreen.qr: HorizontalLayout {
+        padding: 16px;
+        spacing: 24px;
+        // QR card: the Version 6 code is always 41x41 modules; 5px per module
+        // gives a pixel-exact 205px image (image-rendering: pixelated), and the
+        // white card adds a 20px (= 4 modules) quiet zone all around.
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 245px;
+                height: 245px;
+                background: white;
+                border-radius: 12px;
+                Image {
+                    source: root.qr-image;
+                    width: 205px;
+                    height: 205px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    image-rendering: pixelated;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            Text { text: "Scan to withdraw"; color: white; font-size: 20px; font-weight: 800; }
+            Text { text: root.amount-text; color: #f7931a; font-size: 30px; font-weight: 800; }
+            Text { text: "Open a Lightning wallet and scan the code."; color: #9aa0aa; wrap: word-wrap; }
+            Rectangle { height: 6px; }
+            Text { text: "Touch to cancel"; color: #6b7280; font-size: 14px; }
+        }
+    }
+
+    if screen == AtmScreen.setup: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding-left: 32px;
+        padding-right: 32px;
+        HorizontalLayout {
+            alignment: center;
+            Image { source: @image-url("../assets/bitcoin.png"); width: 56px; height: 56px; }
+        }
+        Rectangle { height: 4px; }
+        Text { text: "Setup required"; color: white; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: "Connect to the WiFi network \"" + root.ap-ssid + "\" and open"; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: "http://192.168.71.1"; color: #f7931a; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: "(or http://atm.local) and submit the configuration"; color: #9aa0aa; font-size: 14px; horizontal-alignment: center; }
+    }
+
+    if screen == AtmScreen.orangeclock: VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                Image { source: @image-url("../assets/bitcoin.png"); width: 44px; height: 44px; }
+            }
+            Text { text: root.oc-price; color: white; font-size: 44px; font-weight: 800; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            OcTile { label: "BLOCK"; value: root.oc-block; }
+            OcTile { label: "FEES"; value: root.oc-fees; value-color: #f7931a; }
+            OcTile { label: "MOSCOW"; value: root.oc-moscow; }
+        }
+    }
+}

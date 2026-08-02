@@ -16,6 +16,8 @@ pub struct OrangeClockConfig {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+// ISO 4217 currency codes are all-caps by definition.
+#[allow(clippy::upper_case_acronyms)]
 pub enum PriceCurrency {
     USD,
     EUR,
@@ -170,6 +172,9 @@ pub struct MempoolStatsResponse {
 
 /// Calculate blocks remaining until the next Bitcoin halving.
 /// Halvings occur every 210,000 blocks.
+// Rendered only by the e-paper OrangeClock layout (gated out on jc3248) and the
+// host tests; allow dead_code so the jc3248 binary build stays warning-free.
+#[allow(dead_code)]
 pub fn blocks_until_halving(height: u64) -> u64 {
     let next_halving = ((height / 210_000) + 1) * 210_000;
     next_halving - height
@@ -233,7 +238,7 @@ mod fetcher {
             let mut handle: esp_idf_svc::sys::TaskHandle_t = core::ptr::null_mut();
             let ret = esp_idf_svc::sys::xTaskCreatePinnedToCore(
                 Some(fetcher_task_entry),
-                b"oc_fetch\0".as_ptr(),
+                c"oc_fetch".as_ptr(),
                 16384, // 16KB: TLS handshake + HTTP + serde needs headroom
                 ctx_ptr,
                 5,
@@ -501,13 +506,13 @@ mod tests {
         assert!(s.contains("difficulty"));
 
         let parsed = DisplayItems::from_items_string(&s);
-        assert_eq!(parsed.block_height, true);
-        assert_eq!(parsed.price, true);
-        assert_eq!(parsed.moscow_time, false);
-        assert_eq!(parsed.fees, true);
-        assert_eq!(parsed.halving_countdown, false);
-        assert_eq!(parsed.difficulty_adjustment, true);
-        assert_eq!(parsed.mempool_size, false);
+        assert!(parsed.block_height);
+        assert!(parsed.price);
+        assert!(!parsed.moscow_time);
+        assert!(parsed.fees);
+        assert!(!parsed.halving_countdown);
+        assert!(parsed.difficulty_adjustment);
+        assert!(!parsed.mempool_size);
     }
 
     #[test]
