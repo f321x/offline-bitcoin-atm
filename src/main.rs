@@ -63,6 +63,223 @@ const QR_DISPLAY_TIMEOUT_SECS: u64 = 600; // 10 minutes
 const BOOT_BUTTON_GPIO: u8 = 0;
 const ATM_SCREEN_TIMEOUT_SECS: u64 = 60; // OrangeClock: show ATM home for 60s after button press
 
+/// Millisecond timestamp of the state machine's last observable progress.
+static LAST_PROGRESS_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Longest a healthy iteration may take before the watchdog assumes a hang.
+/// The slowest legitimate stretch is the operator screen-clean gesture on the
+/// 2.7" tri-colour panel: up to a 4s press window, a ~30s clear, a 30s sleep and
+/// a ~30s redraw. 180s leaves generous headroom above that.
+const WATCHDOG_STALL_SECS: u64 = 180;
+
+fn heartbeat() {
+    let now = (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32;
+    LAST_PROGRESS_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Watch the state machine from a second task and physically shut the coin slot
+/// if it stops making progress.
+///
+/// Only the panel constructor is guarded by the boot gate. Every later
+/// interaction — wake_up, update_frame, display_frame, clear_frame, sleep —
+/// bottoms out in epd-waveshare's unbounded `while self.is_busy() { delay }`,
+/// and because the delay yields, the FreeRTOS task watchdog never fires: a panel
+/// that wedges mid-session simply stops the ATM with no further log output. We
+/// cannot unwedge it from here, but we can stop it costing money, and we can say
+/// something on the serial log instead of going quiet.
+fn spawn_stall_watchdog() {
+    heartbeat();
+    thread::spawn(|| loop {
+        thread::sleep(Duration::from_secs(10));
+        let now = (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32;
+        let idle_ms = now.wrapping_sub(LAST_PROGRESS_MS.load(std::sync::atomic::Ordering::Relaxed));
+        if u64::from(idle_ms) > WATCHDOG_STALL_SECS * 1000 {
+            // Write the pin directly: the PinDriver lives on the stalled task,
+            // and the pin is already configured as an output, so this is just
+            // the register write the driver would have done.
+            unsafe {
+                esp_idf_svc::sys::gpio_set_level(i32::from(board::MOSFET_GPIO), 1);
+            }
+            log::error!(
+                "State machine has made no progress for {}s — coin acceptor forced \
+                 CLOSED. The display driver has most likely hung on BUSY; power-cycle \
+                 after checking the panel.",
+                idle_ms / 1000
+            );
+        }
+    });
+}
+
+/// Runtime panel-liveness detection for the classic e-paper builds.
+///
+/// The boot gate only ever runs once — `busy` is moved into the Epd driver and
+/// `main` never holds a handle again — so a panel that dies weeks later behaves
+/// exactly like a healthy one: SPI writes into an absent panel return Ok (MISO
+/// is not wired), `wait_until_idle` returns instantly, and `Display::draw_iter`'s
+/// error type is `Infallible`. The ATM would keep accepting coins, counting them
+/// and minting LNURLs into RAM that nobody can see.
+#[cfg(not(feature = "jc3248"))]
+mod panel_health {
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    /// Latched once the panel has been judged unresponsive. Never cleared: the
+    /// operator has to fix the hardware and power-cycle.
+    pub static PANEL_DEAD: AtomicBool = AtomicBool::new(false);
+
+    /// No full refresh on any supported panel completes anywhere near this fast
+    /// — the 1.54" takes roughly two seconds and the 2.7" tri-colour the better
+    /// part of half a minute. A draw that returns in under 100ms means the bytes
+    /// went nowhere.
+    pub const MIN_PLAUSIBLE_REFRESH: Duration = Duration::from_millis(100);
+
+    /// Require a run of them, so one odd measurement can never take a working
+    /// ATM out of service.
+    pub const CONSECUTIVE_FAST_DRAWS: u32 = 5;
+}
+
+/// Decorator that times every panel interaction and latches `PANEL_DEAD`.
+/// Wrapping the boxed `AtmDisplay` keeps the check in one place instead of at
+/// the dozen call sites in the state machine.
+#[cfg(not(feature = "jc3248"))]
+struct HealthCheckedDisplay {
+    inner: Box<dyn AtmDisplay<DisplaySpi, Delay>>,
+    fast_draws: u32,
+}
+
+#[cfg(not(feature = "jc3248"))]
+impl HealthCheckedDisplay {
+    fn timed<T>(&mut self, what: &str, op: impl FnOnce(&mut Self) -> T) -> T {
+        let started = Instant::now();
+        let result = op(self);
+        let elapsed = started.elapsed();
+        if elapsed < panel_health::MIN_PLAUSIBLE_REFRESH {
+            self.fast_draws += 1;
+            log::warn!(
+                "E-paper {what} returned in {}ms — too fast to have reached a panel \
+                 ({}/{} before declaring it dead)",
+                elapsed.as_millis(),
+                self.fast_draws,
+                panel_health::CONSECUTIVE_FAST_DRAWS
+            );
+            if self.fast_draws >= panel_health::CONSECUTIVE_FAST_DRAWS {
+                panel_health::PANEL_DEAD.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        } else {
+            self.fast_draws = 0;
+        }
+        result
+    }
+}
+
+#[cfg(not(feature = "jc3248"))]
+impl AtmDisplay<DisplaySpi, Delay> for HealthCheckedDisplay {
+    fn home_screen(
+        &mut self,
+        spi: &mut DisplaySpi,
+        delay: &mut Delay,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.timed("home_screen", |s| s.inner.home_screen(spi, delay))
+    }
+
+    fn show_inserted_amount(
+        &mut self,
+        spi: &mut DisplaySpi,
+        delay: &mut Delay,
+        amount_string: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.timed("show_inserted_amount", |s| {
+            s.inner.show_inserted_amount(spi, delay, amount_string)
+        })
+    }
+
+    fn show_qr(
+        &mut self,
+        spi: &mut DisplaySpi,
+        delay: &mut Delay,
+        qr_content: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.timed("show_qr", |s| s.inner.show_qr(spi, delay, qr_content))
+    }
+
+    fn show_message(
+        &mut self,
+        spi: &mut DisplaySpi,
+        delay: &mut Delay,
+        title: &str,
+        body: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.timed("show_message", |s| {
+            s.inner.show_message(spi, delay, title, body)
+        })
+    }
+
+    fn clean(
+        &mut self,
+        spi: &mut DisplaySpi,
+        delay: &mut Delay,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.timed("clean", |s| s.inner.clean(spi, delay))
+    }
+
+    fn show_orangeclock(
+        &mut self,
+        spi: &mut DisplaySpi,
+        delay: &mut Delay,
+        data: &mempool::MempoolData,
+        items: &mempool::DisplayItems,
+        currency: &mempool::PriceCurrency,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.timed("show_orangeclock", |s| {
+            s.inner.show_orangeclock(spi, delay, data, items, currency)
+        })
+    }
+}
+
+/// Take the ATM out of service after a display fault the firmware cannot
+/// recover from. Never returns — the operator has to fix the panel and
+/// power-cycle.
+#[cfg(not(feature = "jc3248"))]
+fn out_of_service(
+    coin_detector: &mut coins::CoinDetector<'_>,
+    input: &dyn UserInput,
+    display: &mut dyn AtmDisplay<DisplaySpi, Delay>,
+    spi: &mut DisplaySpi,
+    delay: &mut Delay,
+    pending_cents: u64,
+    currency: &str,
+) -> ! {
+    coin_detector.set_accepting(false);
+    log::error!("E-paper panel unresponsive — taking the ATM out of service");
+
+    // Best effort. If the panel is only intermittently dead this reaches the
+    // glass, and e-paper is bistable, so the notice then survives even a power
+    // cut — unlike the withdraw QR it replaces.
+    let body = if pending_cents > 0 {
+        format!(
+            "The screen has failed. {} was inserted and has NOT been paid out. \
+             Please contact the operator with the time and the amount.",
+            format_amount(pending_cents, currency)
+        )
+    } else {
+        "The screen has failed and no coins are being accepted. \
+         Please contact the operator."
+            .to_string()
+    };
+    let _ = display.show_message(spi, delay, "OUT OF SERVICE", &body);
+
+    loop {
+        // Keep the stall watchdog quiet: this is a deliberate stop, not a hang,
+        // and the slot is already shut.
+        heartbeat();
+        input.set_led(true);
+        thread::sleep(Duration::from_millis(150));
+        input.set_led(false);
+        thread::sleep(Duration::from_millis(1850));
+        log::error!("OUT OF SERVICE — check the display and wiring, then power-cycle.");
+    }
+}
+
 /// Tell the user that the acceptor took a coin the firmware could not identify.
 ///
 /// The acceptor banks a coin before the firmware sees its first pulse, so an
@@ -276,14 +493,42 @@ fn main() {
         button_led.set_low().unwrap();
 
         // --- Display Setup ---
+        // The panel type has to be read BEFORE the BUSY pin is configured: it
+        // decides both the pull direction and which level counts as idle.
+        let display_type = config
+            .get_display_type()
+            .unwrap_or_else(|_| config::DEFAULT_DISPLAY_TYPE.to_string());
+        let rotation_str = config
+            .get_rotation()
+            .unwrap_or_else(|_| config::DEFAULT_ROTATION.to_string());
+        let rotation = display::parse_rotation(&rotation_str);
+        log::info!(
+            "Selected Display: {}, Rotation: {}°",
+            display_type,
+            rotation_str
+        );
+
+        // BUSY polarity is per-controller, not universal. The SSD16xx panels
+        // (1.54" V2, 2.13" V2/V3, 2.7" V2) drive BUSY HIGH while busy and LOW
+        // when idle; the IL91874 panels behind GxEPD2_270 and GxEPD2_270_3C do
+        // the opposite — epd-waveshare declares IS_BUSY_LOW = true for epd2in7
+        // and epd2in7b, i.e. a healthy idle panel holds BUSY HIGH. Assuming
+        // active-HIGH for everything made a perfectly good 2.7" V1 or tri-colour
+        // panel fail the boot gate on every single boot.
+        let busy_idle_high = matches!(display_type.as_str(), "GxEPD2_270" | "GxEPD2_270_3C");
+
         // E-paper specific pins
         let dc = PinDriver::output(pins.dc).unwrap();
         let mut rst = PinDriver::output(pins.rst).unwrap();
-        // Pull::Down (not Floating): BUSY is active-HIGH, so an undriven line (panel
-        // unplugged/undriven) reads LOW here instead of an indeterminate HIGH that
-        // would hang the driver's busy-wait. A real panel actively drives BUSY, so the
-        // pull-down doesn't fight it.
-        let busy = PinDriver::input(pins.busy, Pull::Down).unwrap();
+        // Pull towards the BUSY level, never towards idle. An unplugged FPC, an
+        // unseated connector or a dead panel then reads "busy forever" and the
+        // gate below fails — which is the whole point of having a gate. Pulling
+        // towards idle (as this did) made an absent panel look healthy: the SPI
+        // writes went nowhere, wait_until_idle returned instantly, every draw
+        // returned Ok, and the ATM ran as a silent coin box. A real panel drives
+        // BUSY push-pull and easily overrides the internal pull.
+        let busy_pull = if busy_idle_high { Pull::Down } else { Pull::Up };
+        let busy = PinDriver::input(pins.busy, busy_pull).unwrap();
 
         let spi_config = SpiConfig::new()
             .baudrate(4_u32.MHz().into())
@@ -300,46 +545,63 @@ fn main() {
         )
         .unwrap();
 
-        let display_type = config
-            .get_display_type()
-            .unwrap_or_else(|_| config::DEFAULT_DISPLAY_TYPE.to_string());
-        let rotation_str = config
-            .get_rotation()
-            .unwrap_or_else(|_| config::DEFAULT_ROTATION.to_string());
-        let rotation = display::parse_rotation(&rotation_str);
-        log::info!(
-            "Selected Display: {}, Rotation: {}°",
-            display_type,
-            rotation_str
-        );
-
-        // Guard against a missing/faulty panel hanging the ATM forever in the driver's
-        // (timeout-less) busy-wait. A healthy SSD16xx panel drives its active-HIGH BUSY
-        // line LOW shortly after a hardware reset; Epd2in13::new() waits on BUSY
-        // immediately after reset, so a stuck-HIGH BUSY (panel missing/unseated/faulty)
-        // would block the constructor forever and silently freeze the ATM. Reset the
-        // panel ourselves (waking it from any prior deep sleep) and wait, bounded, for
-        // BUSY to settle LOW.
-        let display_ready = {
+        // Guard against a missing/faulty panel hanging the ATM forever in the
+        // driver's (timeout-less) busy-wait: Epd*::new() waits on BUSY straight
+        // after its own reset, so a line stuck in the busy state blocks the
+        // constructor for good and silently freezes the ATM with the acceptor in
+        // whatever state it was left. Reset the panel ourselves (waking it from
+        // any prior deep sleep) and wait, bounded, for BUSY to reach idle.
+        let is_idle = || {
+            if busy_idle_high {
+                busy.is_high()
+            } else {
+                busy.is_low()
+            }
+        };
+        let (display_ready, saw_busy) = {
             let _ = rst.set_high();
             thread::sleep(Duration::from_millis(10));
             let _ = rst.set_low();
             thread::sleep(Duration::from_millis(10));
             let _ = rst.set_high();
-            thread::sleep(Duration::from_millis(200));
-            // A healthy panel releases BUSY within tens of ms; 5s is a generous ceiling.
+
+            // Sample from the reset edge rather than after a fixed settle delay:
+            // a healthy panel asserts BUSY while it runs its power-on sequence
+            // and then releases it, and observing that transition is the only
+            // positive evidence that something is actually driving the line.
             let deadline = Instant::now() + Duration::from_secs(5);
-            while busy.is_high() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(20));
+            let mut saw_busy = false;
+            let mut ready = false;
+            while Instant::now() < deadline {
+                if is_idle() {
+                    ready = true;
+                    break;
+                }
+                saw_busy = true;
+                thread::sleep(Duration::from_millis(2));
             }
-            busy.is_low()
+            (ready, saw_busy)
         };
+        if display_ready && !saw_busy {
+            // Not fatal — some panels finish their power-on sequence faster than
+            // the first sample — but worth recording, because it means presence
+            // rests entirely on the pull direction.
+            log::warn!(
+                "E-paper BUSY was already idle on the first sample after reset; the \
+                 panel's busy phase was too short to observe."
+            );
+        }
         if !display_ready {
             log::error!(
-                "E-paper panel not responding: BUSY (GPIO of selected board) stuck HIGH \
-                 after reset. Check the display is seated/connected and powered, and that \
-                 the configured display type matches the hardware. Skipping display init \
-                 to avoid a silent hang."
+                "E-paper panel not responding: BUSY stuck in its busy state ({}) for 5s \
+                 after reset. Check that the panel is seated, connected and powered, and \
+                 that the configured board type ({:?}) and display type ({}) match the \
+                 hardware — the board type alone moves BUSY between GPIO27 (Generic) and \
+                 GPIO25 (Waveshare), so a mismatch reads an unconnected pin. Skipping \
+                 display init to avoid a silent hang.",
+                if busy_idle_high { "LOW" } else { "HIGH" },
+                board_type,
+                display_type,
             );
             // The ATM is useless without a display — reject coins (HIGH = disabled).
             // Already HIGH since the top of main; re-assert it so the invariant
@@ -384,6 +646,11 @@ fn main() {
         };
         log::info!("E-paper display initialized successfully");
 
+        let display: Box<dyn AtmDisplay<DisplaySpi, Delay>> = Box::new(HealthCheckedDisplay {
+            inner: display,
+            fast_draws: 0,
+        });
+
         let input: Box<dyn UserInput> = Box::new(ButtonInput::new(button_pin, button_led));
         (spi, display, input)
     };
@@ -421,6 +688,8 @@ fn main() {
         None
     };
 
+    spawn_stall_watchdog();
+
     log::debug!("Initializing coin detector...");
     let mut coin_detector = coins::CoinDetector::new(coin_pin, mosfet_pin);
     log::debug!("Coin detector initialized");
@@ -446,6 +715,25 @@ fn main() {
     );
 
     loop {
+        heartbeat();
+
+        // A panel that stopped responding after boot leaves the ATM looking
+        // completely normal while showing nothing: take it out of service rather
+        // than let it keep swallowing coins for every customer until the
+        // operator's next visit.
+        #[cfg(not(feature = "jc3248"))]
+        if panel_health::PANEL_DEAD.load(std::sync::atomic::Ordering::Relaxed) {
+            out_of_service(
+                &mut coin_detector,
+                &*input,
+                &mut *display,
+                &mut spi,
+                &mut delay,
+                current_amount_cents,
+                &lnbits_connection.currency,
+            );
+        }
+
         match app_state {
             AppState::Idle => {
                 log::info!("State: Idle");
@@ -498,6 +786,7 @@ fn main() {
                     let mut last_clean = Instant::now();
 
                     loop {
+                        heartbeat();
                         if let Some(cents) = coin_detector.check_for_coin() {
                             current_amount_cents = cents;
                             app_state = AppState::CountingCoins(current_amount_cents);
@@ -603,7 +892,10 @@ fn main() {
                     // which re-enters Idle and redraws the home screen.
                     match coin_detector.wait_for_event(
                         Duration::from_secs(IDLE_REFRESH_SECS),
-                        || input.is_active(),
+                        || {
+                            heartbeat();
+                            input.is_active()
+                        },
                         |on| input.set_led(on),
                     ) {
                         // A coin that was still falling when the wait ended starts
@@ -667,7 +959,10 @@ fn main() {
                     // clears it the moment the slot shuts again.
                     match coin_detector.wait_for_event(
                         Duration::from_secs(COIN_TIMEOUT_SECS),
-                        || input.is_active(),
+                        || {
+                            heartbeat();
+                            input.is_active()
+                        },
                         |on| input.set_led(on),
                     ) {
                         // `trailing_cents` is a coin that was mid-fall when the
@@ -726,6 +1021,7 @@ fn main() {
                 let start_time = Instant::now();
                 let mut led_on = false;
                 loop {
+                    heartbeat();
                     if input.is_active() {
                         log::info!("Button pressed - Resetting");
                         current_amount_cents = 0;
