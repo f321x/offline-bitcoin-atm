@@ -22,6 +22,10 @@ pub(crate) const AP_SSID: &str = "LightningATM";
 
 const CONFIG_HTML: &str = include_str!("templates/config_portal.html");
 
+/// How long a BOOT-triggered portal stays open before restarting into normal
+/// operation. Only applies when a usable configuration is already stored.
+const PORTAL_SESSION: Duration = Duration::from_secs(15 * 60);
+
 const CONFIG_SAVED_HTML: &[u8] = b"<!DOCTYPE html><html><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='background:#1a1a2e;color:#e0e0e0;text-align:center;margin-top:80px;font-family:-apple-system,BlinkMacSystemFont,sans-serif'><h2 style='color:#f7931a'>Configuration Saved!</h2><p>The ATM will restart now...</p></body></html>";
 
 /// 400 page carrying the specific reason. The old fixed page said only "could
@@ -239,6 +243,42 @@ fn render_config_page(config: &Config) -> String {
     page
 }
 
+/// Per-device WPA2 password for the setup AP, derived from the factory MAC.
+///
+/// The portal used to run as an open AP with no authentication, no CSRF check
+/// and no rate limiting on POST /config, so anyone in radio range of an
+/// unconfigured unit could repoint the payout URL at their own host — every
+/// subsequent customer would insert coins for a QR that never pays — and could
+/// passively read the Fossa secret (the AES key for every LNURL this device will
+/// ever mint) and the venue WiFi password straight out of the operator's own
+/// legitimate setup, in plaintext over an unencrypted link.
+///
+/// Derived rather than random so it survives an NVS erase and can be recovered
+/// without a serial console: it is the last four bytes of the SoftAP MAC, which
+/// is also the AP's BSSID. That makes it weak against a targeted attacker who
+/// scans for the BSSID, but it removes the open-AP and plaintext-sniffing
+/// exposure entirely, and it keeps the ATM configurable in the field. It is
+/// logged at boot and shown on the touchscreen setup screen.
+pub(crate) fn ap_password() -> String {
+    let mut mac = [0u8; 6];
+    // SAFETY: writes exactly six bytes into a six-byte buffer.
+    let ok = unsafe {
+        esp_idf_svc::sys::esp_read_mac(
+            mac.as_mut_ptr(),
+            esp_idf_svc::sys::esp_mac_type_t_ESP_MAC_WIFI_SOFTAP,
+        ) == esp_idf_svc::sys::ESP_OK
+    };
+    if !ok {
+        log::error!("Could not read the SoftAP MAC; falling back to a fixed setup password");
+        return "lightningatm".to_string();
+    }
+    // 12 characters: WPA2 requires at least 8.
+    format!(
+        "atm-{:02x}{:02x}{:02x}{:02x}",
+        mac[2], mac[3], mac[4], mac[5]
+    )
+}
+
 /// Start WiFi AP and serve a configuration portal.
 /// Blocks until the user submits config, then saves to NVS and restarts.
 /// Never returns.
@@ -254,9 +294,11 @@ pub fn start_config_portal(config: &mut Config) -> ! {
     )
     .unwrap();
 
+    let password = ap_password();
     let ap_config = AccessPointConfiguration {
         ssid: AP_SSID.try_into().unwrap(),
-        auth_method: AuthMethod::None,
+        password: password.as_str().try_into().unwrap_or_default(),
+        auth_method: AuthMethod::WPA2Personal,
         channel: 1,
         ..Default::default()
     };
@@ -272,9 +314,9 @@ pub fn start_config_portal(config: &mut Config) -> ! {
     mdns.add_service(Some("Lightning ATM"), "_http", "_tcp", 80, &[])
         .unwrap();
 
-    log::info!(
-        "WiFi AP '{}' started. Connect and visit http://atm.local or http://{}",
-        AP_SSID,
+    log::warn!(
+        "Setup AP '{AP_SSID}' started (WPA2, password '{password}'). \
+         Connect and open http://{} — or http://atm.local if your client resolves mDNS.",
         ip_info.ip
     );
 
@@ -379,8 +421,28 @@ pub fn start_config_portal(config: &mut Config) -> ! {
     // bodies (error page, nothing sent on the channel); re-validate defensively
     // here, but keep the portal serving on failure instead of restarting into an
     // unconfigured boot.
+    // An already-configured unit must not sit writable forever because an
+    // operator forgot to finish: reboot back into normal operation instead. A
+    // never-configured unit has nothing to go back to, so it keeps waiting.
+    let session_deadline = has_stored_conn.then(|| std::time::Instant::now() + PORTAL_SESSION);
+
     let form_body = loop {
-        let body = rx.recv().expect("Config portal channel closed");
+        let body = match session_deadline {
+            Some(deadline) => match rx
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            {
+                Ok(body) => body,
+                Err(_) => {
+                    log::warn!(
+                        "Config portal: no submission within {} minutes — restarting into \
+                         normal operation with the stored configuration.",
+                        PORTAL_SESSION.as_secs() / 60
+                    );
+                    unsafe { esp_idf_svc::sys::esp_restart() };
+                }
+            },
+            None => rx.recv().expect("Config portal channel closed"),
+        };
         log::info!("Received config form submission");
         match validate_submission(&body, has_stored_conn) {
             Ok(()) => break body,

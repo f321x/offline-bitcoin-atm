@@ -70,6 +70,8 @@ export component AppWindow inherits Window {
     in property <AtmScreen> screen: AtmScreen.home;
     // Config-portal AP name, set from Rust (wifi::AP_SSID) before the setup screen shows.
     in property <string> ap-ssid: "";
+    // WPA2 password for the setup AP (per-device, derived from the MAC).
+    in property <string> ap-password: "";
     in property <string> amount-text: "";
     in property <image> qr-image;
     // Rendered QR side in pixels, set from Rust as modules * whole-pixel scale.
@@ -155,7 +157,9 @@ export component AppWindow inherits Window {
         }
         Rectangle { height: 4px; }
         Text { text: "Setup required"; color: white; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
-        Text { text: "Connect to the WiFi network \"" + root.ap-ssid + "\" and open"; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: "Connect to the WiFi network \"" + root.ap-ssid + "\""; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: "password: " + root.ap-password; color: white; font-size: 20px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: "then open"; color: #9aa0aa; horizontal-alignment: center; }
         Text { text: "http://192.168.71.1"; color: #f7931a; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
         Text { text: "(or http://atm.local) and submit the configuration"; color: #9aa0aa; font-size: 14px; horizontal-alignment: center; }
     }

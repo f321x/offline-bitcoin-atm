@@ -439,10 +439,27 @@ fn main() {
     // Get LNBits connection details from NVS
     let lnbits_connection = match config.get_lnbits_connection() {
         Ok(Some(conn)) => conn,
+        // The bring-up build uses the stored config for exactly one thing — the
+        // currency suffix of a hardcoded "2.50" label — but both cargo runners
+        // erase the NVS partition on every flash, so it was *guaranteed* to land
+        // in the config portal instead of the screen test its own module header
+        // documents. Substitute a placeholder and get on with the panel test.
+        #[cfg(feature = "screen_test")]
+        _ => {
+            log::warn!("screen_test build: skipping the LNBits configuration requirement");
+            util::LNBitsConnection {
+                base_url: String::from("https://example.invalid/api/v1/lnurl/TEST"),
+                page_base_url: String::from("https://example.invalid/atm?lightning="),
+                atm_secret: String::from("screen-test"),
+                currency: String::from("EUR"),
+            }
+        }
+        #[cfg(not(feature = "screen_test"))]
         Ok(None) => {
             log::warn!("No LNBits configuration found. Starting config portal...");
             enter_config_portal(&mut config, mosfet_pin);
         }
+        #[cfg(not(feature = "screen_test"))]
         Err(e) => {
             // Never panic here. A stored value too long for the read buffer
             // surfaces as Err, and panicking turns that into a reboot loop that
