@@ -235,43 +235,28 @@ button:active {
                 <input
                     id="device_string"
                     name="device_string"
-                    required
+                    maxlength="600"
+                    {{DEVICE_STRING_REQUIRED}}
                     placeholder="https://your.lnbits.com/fossa/api/v1/lnurl/ID,SECRET,EUR"
                 >
-                <p class="hint">Paste the full device string from the LNBits Fossa extension</p>
+                <p class="hint">{{DEVICE_STRING_HINT}}</p>
             </div>
 
             <hr class="divider">
 
             <div class="field">
                 <label for="display_type">Display Type</label>
-                <select id="display_type" name="display_type">
-                    <option value="GxEPD2_150_BN">1.54 inch</option>
-                    <option value="GxEPD2_213_B74">2.13 inch</option>
-                    <option value="GxEPD2_270">2.7 inch V1 (B/W)</option>
-                    <option value="GxEPD2_270_V2">2.7 inch V2 (B/W)</option>
-                    <option value="GxEPD2_270_3C">2.7 inch (Tri-color)</option>
-                    <option value="JC3248W535C">JC3248W535C 3.5&quot; Touch (ESP32-S3)</option>
-                </select>
+                <select id="display_type" name="display_type">{{DISPLAY_OPTIONS}}</select>
             </div>
 
             <div class="field">
                 <label for="board_type">Board Type</label>
-                <select id="board_type" name="board_type">
-                    <option value="Generic">Generic ESP32</option>
-                    <option value="Waveshare">Waveshare Driver Board</option>
-                    <option value="JC3248W535C">JC3248W535C Touchscreen</option>
-                </select>
+                <select id="board_type" name="board_type">{{BOARD_OPTIONS}}</select>
             </div>
 
             <div class="field">
                 <label for="rotation">Display Rotation</label>
-                <select id="rotation" name="rotation">
-                    <option value="0">0&deg;</option>
-                    <option value="90">90&deg;</option>
-                    <option value="180">180&deg;</option>
-                    <option value="270" selected>270&deg;</option>
-                </select>
+                <select id="rotation" name="rotation">{{ROTATION_OPTIONS}}</select>
                 <p class="hint">Rotate if the display appears upside-down</p>
             </div>
         </div>
@@ -283,7 +268,7 @@ button:active {
 
         <div class="card">
             <div class="check-row enable">
-                <input type="checkbox" id="oc_enabled" name="oc_enabled" value="1">
+                <input type="checkbox" id="oc_enabled" name="oc_enabled" value="1"{{OC_ENABLED}}>
                 <label for="oc_enabled">Enable OrangeClock display</label>
             </div>
 
@@ -294,6 +279,8 @@ button:active {
                 <input
                     id="oc_ssid"
                     name="oc_ssid"
+                    maxlength="32"
+                    value="{{OC_SSID}}"
                     placeholder="Your WiFi network name"
                 >
             </div>
@@ -304,18 +291,17 @@ button:active {
                     type="password"
                     id="oc_pass"
                     name="oc_pass"
+                    maxlength="63"
                     placeholder="WiFi password"
                 >
+                <p class="hint">{{OC_PASS_HINT}}</p>
             </div>
 
             <hr class="divider">
 
             <div class="field">
                 <label for="oc_currency">Price Currency</label>
-                <select id="oc_currency" name="oc_currency">
-                    <option value="USD" selected>USD</option>
-                    <option value="EUR">EUR</option>
-                </select>
+                <select id="oc_currency" name="oc_currency">{{OC_CURRENCY_OPTIONS}}</select>
             </div>
 
             <hr class="divider">
@@ -324,47 +310,54 @@ button:active {
                 <label>Show on Display</label>
                 <div class="checkbox-grid">
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_height" name="oc_item_height" value="1" checked>
+                        <input type="checkbox" id="oc_item_height" name="oc_item_height" value="1"{{OC_ITEM_HEIGHT}}>
                         <label for="oc_item_height">Block Height</label>
                     </div>
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_price" name="oc_item_price" value="1" checked>
+                        <input type="checkbox" id="oc_item_price" name="oc_item_price" value="1"{{OC_ITEM_PRICE}}>
                         <label for="oc_item_price">Bitcoin Price</label>
                     </div>
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_moscow" name="oc_item_moscow" value="1">
+                        <input type="checkbox" id="oc_item_moscow" name="oc_item_moscow" value="1"{{OC_ITEM_MOSCOW}}>
                         <label for="oc_item_moscow">Moscow Time</label>
                     </div>
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_fees" name="oc_item_fees" value="1" checked>
+                        <input type="checkbox" id="oc_item_fees" name="oc_item_fees" value="1"{{OC_ITEM_FEES}}>
                         <label for="oc_item_fees">Transaction Fees</label>
                     </div>
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_halving" name="oc_item_halving" value="1">
+                        <input type="checkbox" id="oc_item_halving" name="oc_item_halving" value="1"{{OC_ITEM_HALVING}}>
                         <label for="oc_item_halving">Halving Countdown</label>
                     </div>
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_diff" name="oc_item_diff" value="1">
+                        <input type="checkbox" id="oc_item_diff" name="oc_item_diff" value="1"{{OC_ITEM_DIFF}}>
                         <label for="oc_item_diff">Difficulty Adj.</label>
                     </div>
                     <div class="check-row">
-                        <input type="checkbox" id="oc_item_mempool" name="oc_item_mempool" value="1">
+                        <input type="checkbox" id="oc_item_mempool" name="oc_item_mempool" value="1"{{OC_ITEM_MEMPOOL}}>
                         <label for="oc_item_mempool">Mempool Size</label>
                     </div>
                 </div>
                 <div class="check-row" style="margin-top: 12px">
-                    <input type="checkbox" id="oc_custom_mempool" name="oc_custom_mempool" value="1"
-                        onchange="document.getElementById('custom-mempool-field').style.display=this.checked?'':'none'">
+                    <input type="checkbox" id="oc_custom_mempool" name="oc_custom_mempool" value="1"{{OC_CUSTOM_CHECKED}}
+                        onchange="var f=document.getElementById('oc_mempool');document.getElementById('custom-mempool-field').style.display=this.checked?'':'none';f.disabled=!this.checked">
                     <label for="oc_custom_mempool">Custom mempool.space API</label>
                 </div>
                 <p class="hint">Select which Bitcoin data to display on the e-paper screen during idle.</p>
             </div>
 
-            <div class="field" id="custom-mempool-field" style="display: none">
+            <div class="field" id="custom-mempool-field" style="display: {{OC_CUSTOM_DISPLAY}}">
                 <label for="oc_mempool">Mempool API Endpoint</label>
+                <!-- `disabled` (not just a hidden wrapper): CSS display:none does
+                     not stop a browser submitting a field, so un-ticking the box
+                     used to leave the typed host persisted as the primary
+                     endpoint anyway. -->
                 <input
                     id="oc_mempool"
                     name="oc_mempool"
+                    maxlength="120"
+                    value="{{OC_MEMPOOL}}"
+                    {{OC_MEMPOOL_DISABLED}}
                     placeholder="mempool.space"
                 >
                 <p class="hint">Default: mempool.space with mempool.emzy.de as fallback.</p>
