@@ -1,4 +1,4 @@
-use qrcode::{EcLevel, QrCode, Version};
+use qrcode::{EcLevel, QrCode};
 
 #[derive(Debug)]
 pub struct LNBitsConnection {
@@ -46,10 +46,19 @@ impl LNBitsConnection {
     }
 }
 
-/// Generates a QR code from the given data string
-/// Returns a 2D vector of booleans where true = black pixel, false = white pixel
+/// Generates a QR code from the given data string.
+/// Returns a 2D vector of booleans where true = black pixel, false = white pixel.
+///
+/// The version is chosen to fit the payload rather than pinned. Pinning Version
+/// 6 capped the encodable LNURL at 195 uppercase-alphanumeric characters, i.e.
+/// an LNBits `base_url` of at most 61 characters — and nothing validated that.
+/// A self-hosted host longer than ~28 characters, a reverse-proxy path prefix,
+/// the legacy `/lnurldevice/` path or a .onion address all blew the limit, and
+/// because the failure lands at payout time the customer's coins were already
+/// in the box. Callers must size their modules from `matrix.len()`, which is no
+/// longer a constant 41.
 pub fn generate_qrcode(data: &str) -> Result<Vec<Vec<bool>>, qrcode::types::QrError> {
-    let code = QrCode::with_version(data.as_bytes(), Version::Normal(6), EcLevel::L)?;
+    let code = QrCode::with_error_correction_level(data.as_bytes(), EcLevel::L)?;
 
     // Get the QR code as a matrix
     let width = code.width();
@@ -178,11 +187,25 @@ mod tests {
     fn test_generate_qrcode_returns_square_matrix() {
         let matrix = generate_qrcode("LNURL1TEST").unwrap();
         assert!(!matrix.is_empty());
-        // QR version 6 = 41x41 modules
-        assert_eq!(matrix.len(), 41);
         for row in &matrix {
-            assert_eq!(row.len(), 41);
+            assert_eq!(row.len(), matrix.len());
         }
+    }
+
+    #[test]
+    fn test_generate_qrcode_grows_with_payload() {
+        // The version is chosen to fit, so a long URL must encode instead of
+        // failing. A 90-character base_url used to be a hard error at payout
+        // time (Version 6 caps the LNURL at 195 uppercase-alphanumeric chars,
+        // i.e. base_url <= 61) — with the coins already in the cash box.
+        let short = generate_qrcode(&"A".repeat(100)).expect("short payload must encode");
+        let long = generate_qrcode(&"A".repeat(600)).expect("long payload must encode");
+        assert!(
+            long.len() > short.len(),
+            "a longer payload must pick a larger QR version ({} vs {})",
+            long.len(),
+            short.len()
+        );
     }
 
     #[test]
