@@ -52,7 +52,7 @@ where
         .draw(&mut display_buffer)
         .map_err(|_| "Failed to draw main text")?;
 
-        Text::new("Prepare Lightning enabled Bitcoin\nwallet before starting!\n\nSupported coins:\n1 Cent and 2 Euro", Point::new(0, 152), small_style)
+        Text::new("Prepare Lightning enabled Bitcoin\nwallet before starting!\n\nAccepted coins: whichever\nthe acceptor is programmed for", Point::new(0, 152), small_style)
             .draw(&mut display_buffer)
             .map_err(|_| "Failed to draw instructions")?;
 

@@ -759,6 +759,21 @@ impl AtmDisplay<NoSpi, Delay> for Jc3248Display {
             String::new()
         };
 
+        // Nothing renderable: the panel only has widgets for price, block, fees
+        // and Moscow Time, so an operator who enabled only halving/difficulty/
+        // mempool would otherwise stare at a Bitcoin logo above three empty
+        // cards. Show the ATM home screen instead of a broken-looking clock.
+        if oc_price.is_empty() && oc_block.is_empty() && oc_fees.is_empty() && oc_moscow.is_empty()
+        {
+            log::warn!(
+                "OrangeClock: none of the configured items can be shown on this panel \
+                 (halving countdown, difficulty adjustment and mempool size have no \
+                 touchscreen widget); showing the home screen"
+            );
+            self.show(AtmScreen::Home);
+            return Ok(());
+        }
+
         self.ui.set_oc_price(oc_price.as_str().into());
         self.ui.set_oc_block(oc_block.as_str().into());
         self.ui.set_oc_fees(oc_fees.as_str().into());

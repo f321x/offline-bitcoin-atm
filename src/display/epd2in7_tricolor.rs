@@ -62,7 +62,7 @@ where
         let logo_x = (display_buffer.bounding_box().size.width as i32 - 64 - 5).max(0);
         Image::new(&logo_raw, Point::new(logo_x, 56)).draw(&mut display_buffer)?;
 
-        Text::new("Prepare Lightning enabled Bitcoin\n  wallet before starting!\n  Supported coins: 5 - 50 Cent, 1 - 2 Euro", Point::new(12, 140), small_style)
+        Text::new("Prepare Lightning enabled Bitcoin\n  wallet before starting!\n  Accepted coins: whichever the coin\n  acceptor has been programmed for", Point::new(12, 140), small_style)
             .draw(&mut display_buffer)?;
 
         self.epd
@@ -192,9 +192,22 @@ where
         self.epd
             .wake_up(spi, delay)
             .map_err(|_| "Failed to wake up display")?;
+        // Push an all-white frame through update_color_frame rather than calling
+        // clear_frame. Epd2in7b inverts every byte in send_buffer_helper (which
+        // update_frame/update_color_frame use) while clear_frame writes the raw
+        // 0xFF straight out — it is a copy of the B/W driver's version and the
+        // only path in this driver that skips the inversion. The two therefore
+        // put exact bit-complements on the wire for the same nominal image, so
+        // the anti-ghosting "clean" flashed the panel solid black+red for 10s
+        // every 12h (and 30s on the operator gesture) instead of white.
+        let mut blank = Display2in7b::default();
+        blank.set_rotation(self.rotation);
+        blank
+            .clear(Color::White)
+            .map_err(|_| "Failed to clear buffer")?;
         self.epd
-            .clear_frame(spi, delay)
-            .map_err(|_| "Failed to clear frame")?;
+            .update_color_frame(spi, delay, blank.buffer(), &CHROMATIC_BLANK)
+            .map_err(|_| "Failed to update color frame")?;
         self.epd
             .display_frame(spi, delay)
             .map_err(|_| "Failed to display frame")?;

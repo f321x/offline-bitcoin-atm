@@ -61,7 +61,7 @@ macro_rules! impl_2in7_bw_display {
                 let logo_x = (display_buffer.bounding_box().size.width as i32 - 64 - 5).max(0);
                 Image::new(&logo_raw, Point::new(logo_x, 56)).draw(&mut display_buffer)?;
 
-                Text::new("Prepare Lightning enabled Bitcoin\n  wallet before starting!\n  Supported coins: 5 - 50 Cent, 1 - 2 Euro", Point::new(12, 140), small_style)
+                Text::new("Prepare Lightning enabled Bitcoin\n  wallet before starting!\n  Accepted coins: whichever the coin\n  acceptor has been programmed for", Point::new(12, 140), small_style)
                     .draw(&mut display_buffer)?;
 
                 self.epd
