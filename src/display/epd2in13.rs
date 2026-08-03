@@ -5,7 +5,7 @@ use embedded_graphics::{
 };
 use epd_waveshare::{epd2in13_v2::*, prelude::*};
 
-use super::rendering::{draw_orangeclock_layout, draw_qr, orangeclock_rows};
+use super::rendering::{draw_message, draw_orangeclock_layout, draw_qr, orangeclock_rows};
 use super::AtmDisplay;
 use crate::mempool::{DisplayItems, MempoolData, PriceCurrency};
 use crate::orangeclock_icons::IconSize;
@@ -140,6 +140,42 @@ where
         let small_style = MonoTextStyle::new(&FONT_6X10, Color::Black);
         Text::new("Reset:\npress\nbutton", Point::new(5, 95), small_style)
             .draw(&mut display_buffer)?;
+
+        self.epd
+            .update_frame(spi, display_buffer.buffer(), delay)
+            .map_err(|_| "Failed to update frame")?;
+        self.epd
+            .display_frame(spi, delay)
+            .map_err(|_| "Failed to display frame")?;
+        self.epd
+            .sleep(spi, delay)
+            .map_err(|_| "Failed to sleep display")?;
+        Ok(())
+    }
+
+    fn show_message(
+        &mut self,
+        spi: &mut SPI,
+        delay: &mut DELAY,
+        title: &str,
+        body: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.epd
+            .wake_up(spi, delay)
+            .map_err(|_| "Failed to wake up display")?;
+        let mut display_buffer = Display2in13::default();
+        display_buffer.set_rotation(self.rotation);
+        display_buffer
+            .clear(Color::White)
+            .map_err(|_| "Failed to clear buffer")?;
+
+        draw_message(
+            &mut display_buffer,
+            title,
+            body,
+            &FONT_9X18_BOLD,
+            &FONT_6X10,
+        )?;
 
         self.epd
             .update_frame(spi, display_buffer.buffer(), delay)

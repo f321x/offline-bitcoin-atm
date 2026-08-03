@@ -381,9 +381,7 @@ mod fetcher {
             }
         };
 
-        if let Err(e) =
-            connection.initiate_request(esp_idf_svc::http::Method::Get, url, &[])
-        {
+        if let Err(e) = connection.initiate_request(esp_idf_svc::http::Method::Get, url, &[]) {
             log::error!("OrangeClock: HTTP request error for {}: {:?}", url, e);
             return None;
         }

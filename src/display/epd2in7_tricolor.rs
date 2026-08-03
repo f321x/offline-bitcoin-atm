@@ -6,7 +6,7 @@ use embedded_graphics::{
 };
 use epd_waveshare::{epd2in7b::*, prelude::*};
 
-use super::rendering::{draw_orangeclock_layout, draw_qr, orangeclock_rows};
+use super::rendering::{draw_message, draw_orangeclock_layout, draw_qr, orangeclock_rows};
 use super::{AtmDisplay, BITCOIN_LOGO_64X64};
 use crate::mempool::{DisplayItems, MempoolData, PriceCurrency};
 use crate::orangeclock_icons::IconSize;
@@ -138,6 +138,36 @@ where
         let style = MonoTextStyle::new(&FONT_6X10, Color::Black);
         Text::new("Scan QR code", Point::new(11, 10), style).draw(&mut display_buffer)?;
         Text::new("Reset - press button", Point::new(11, 170), style).draw(&mut display_buffer)?;
+
+        self.epd
+            .update_color_frame(spi, delay, display_buffer.buffer(), &CHROMATIC_BLANK)
+            .map_err(|_| "Failed to update color frame")?;
+        self.epd
+            .display_frame(spi, delay)
+            .map_err(|_| "Failed to display frame")?;
+        self.epd
+            .sleep(spi, delay)
+            .map_err(|_| "Failed to sleep display")?;
+        Ok(())
+    }
+
+    fn show_message(
+        &mut self,
+        spi: &mut SPI,
+        delay: &mut DELAY,
+        title: &str,
+        body: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.epd
+            .wake_up(spi, delay)
+            .map_err(|_| "Failed to wake up display")?;
+        let mut display_buffer = Display2in7b::default();
+        display_buffer.set_rotation(self.rotation);
+        display_buffer
+            .clear(Color::White)
+            .map_err(|_| "Failed to clear buffer")?;
+
+        draw_message(&mut display_buffer, title, body, &FONT_10X20, &FONT_6X10)?;
 
         self.epd
             .update_color_frame(spi, delay, display_buffer.buffer(), &CHROMATIC_BLANK)

@@ -1,5 +1,25 @@
 use esp_idf_hal::gpio::*;
 
+/// Coin-acceptor enable (MOSFET gate), LOW = accept / HIGH = reject.
+///
+/// Every board a given binary can be configured for uses the same pin, which
+/// matters: the MOSFET module floats OFF = ACCEPTING, so the slot is open from
+/// power-on until firmware drives this line. Because the pin does not depend on
+/// the stored board type, `main` can drive it to the safe REJECT state as its
+/// very first hardware action — before the BOOT-button dwell, before NVS, and
+/// before the (unbounded) config portal. `BoardPins` reuses the constant so the
+/// two can never drift apart.
+#[cfg(not(feature = "jc3248"))]
+pub const MOSFET_GPIO: u8 = 16;
+#[cfg(feature = "jc3248")]
+pub const MOSFET_GPIO: u8 = 17;
+
+/// Button LED on the `Generic`/`Waveshare` boards. Same "known before the board
+/// type is" property as `MOSFET_GPIO`, so the config portal can signal "not in
+/// service" on a build that has not initialised its display yet. The JC3248 has
+/// no button LED and uses a filler pin below.
+pub const BUTTON_LED_GPIO: u8 = 21;
+
 // The JC3248 build hardcodes `BoardType::Jc3248` and only consumes the `coin`/
 // `mosfet` pins (touch replaces the button; QSPI/backlight live in the vendor
 // driver). The `Generic`/`Waveshare` variants and the SPI/button/e-ink pin
@@ -31,7 +51,10 @@ impl BoardType {
 #[allow(dead_code)] // SPI/button fields unused on the jc3248 build
 pub struct BoardPins<'a> {
     pub coin: AnyIOPin<'a>,
-    pub mosfet: AnyIOPin<'a>,
+    // No `mosfet` field on purpose: `main` drives `MOSFET_GPIO` before the board
+    // type is known and keeps that one driver for the life of the process.
+    // Handing out a second `AnyIOPin` for the same line invites a second
+    // `PinDriver`, whose `Drop` would release the pin to Hi-Z = ACCEPTING.
     pub button: AnyIOPin<'a>,
     pub button_led: AnyIOPin<'a>,
     // SPI Pins
@@ -52,9 +75,8 @@ impl BoardPins<'_> {
         match board {
             BoardType::Generic => Ok(BoardPins {
                 coin: unsafe { AnyIOPin::steal(17) },
-                mosfet: unsafe { AnyIOPin::steal(16) },
                 button: unsafe { AnyIOPin::steal(32) },
-                button_led: unsafe { AnyIOPin::steal(21) },
+                button_led: unsafe { AnyIOPin::steal(BUTTON_LED_GPIO) },
                 sclk: unsafe { AnyIOPin::steal(18) },
                 mosi: unsafe { AnyIOPin::steal(23) },
                 cs: unsafe { AnyIOPin::steal(26) },
@@ -65,9 +87,8 @@ impl BoardPins<'_> {
             BoardType::Waveshare => Ok(BoardPins {
                 // Coin/Mosfet/Btn same as Generic for now
                 coin: unsafe { AnyIOPin::steal(17) },
-                mosfet: unsafe { AnyIOPin::steal(16) },
                 button: unsafe { AnyIOPin::steal(32) },
-                button_led: unsafe { AnyIOPin::steal(21) },
+                button_led: unsafe { AnyIOPin::steal(BUTTON_LED_GPIO) },
                 // Waveshare SPI/Control
                 sclk: unsafe { AnyIOPin::steal(13) },
                 mosi: unsafe { AnyIOPin::steal(14) },
@@ -90,7 +111,6 @@ impl BoardPins<'_> {
                 //   coin   = GPIO18  (open-collector pulse in; ISR uses internal pull-up)
                 //   mosfet = GPIO17  (acceptor-enable out; LOW = accept)
                 coin: unsafe { AnyIOPin::steal(18) },
-                mosfet: unsafe { AnyIOPin::steal(17) },
                 // The fields below are UNUSED on the JC3248 (touch replaces the button;
                 // the QSPI/touch/backlight pins live in jc3248.rs). They are never
                 // wrapped in a PinDriver — only present so the struct constructs — so
