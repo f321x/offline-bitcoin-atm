@@ -8,6 +8,30 @@ pub struct LNBitsConnection {
     pub currency: String,
 }
 
+/// Longest value any single field may have.
+///
+/// `Config::get_lnbits_connection` reads every field into one 256-byte buffer,
+/// and esp-idf-svc surfaces `ESP_ERR_NVS_INVALID_LENGTH` as `Err` rather than
+/// `Ok(None)` — a stored field at or above that length makes the config
+/// unreadable. Bound it here, where a bad value can still be rejected with a
+/// message, rather than after it has been written to flash.
+pub const MAX_FIELD_LEN: usize = 200;
+
+/// Whether a base URL may be served over plain HTTP.
+///
+/// LUD-01 requires https for LNURL endpoints, with the usual carve-outs for
+/// onion services and loopback — and the LNbits UI emits an `http://` device
+/// string verbatim for both. Anything else is rejected by wallets, and the
+/// operator would only find out when a customer's coins were already in the box.
+fn plain_http_is_allowed(base_url_lower: &str) -> bool {
+    let Some(rest) = base_url_lower.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+    host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host.ends_with(".onion")
+}
+
 impl LNBitsConnection {
     /// split lnbits device string into base_url, secret and currency
     /// e.g. https://XXXX.lnbits.com/fossa/api/v1/lnurl/XXXXX,XXXXXXXXXXXXXXXXXXXXXX,USD
@@ -32,6 +56,34 @@ impl LNBitsConnection {
 
         if currency.is_empty() {
             return Err("Currency cannot be empty");
+        }
+
+        // `splitn(3, ',')` sweeps every trailing character into `currency`, so
+        // without this a pasted blob lands in NVS and bricks the next boot.
+        if base_url.len() > MAX_FIELD_LEN
+            || atm_secret.len() > MAX_FIELD_LEN
+            || currency.len() > MAX_FIELD_LEN
+        {
+            return Err("Device string field too long (max 200 characters each)");
+        }
+
+        let lower = base_url.to_ascii_lowercase();
+        if !lower.starts_with("https://") && !plain_http_is_allowed(&lower) {
+            return Err(
+                "Base URL must start with https:// (http:// is only accepted for \
+                 localhost, 127.0.0.1 or a .onion address)",
+            );
+        }
+
+        // The backend reads a "sat" device as whole satoshis (ceil(amount)) but
+        // this firmware always sends fiat cents, so a 2 EUR coin would display
+        // "2.00 sat" and transmit 200 sats — a ~100x underpayment, and there is
+        // no exchange rate available offline to convert it properly.
+        if currency.eq_ignore_ascii_case("sat") || currency.eq_ignore_ascii_case("sats") {
+            return Err(
+                "Currency 'sat' is not supported: this ATM counts fiat cents and cannot \
+                 convert them offline. Configure the Fossa device with a fiat currency.",
+            );
         }
 
         let api_pos = base_url.find("api").ok_or("'api' not found in base URL")?;
@@ -177,6 +229,52 @@ pub fn is_checkbox_checked(body: &str, key: &str) -> bool {
     parse_form_value(body, key).is_some()
 }
 
+/// Escape a stored value for interpolation into the config portal's HTML.
+///
+/// Stored values are operator-supplied and are now rendered back into the form,
+/// so an SSID containing `"` or `<` would otherwise break out of its attribute.
+pub fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Normalise an operator-typed mempool API endpoint to a bare `host[:port]`.
+///
+/// The value is concatenated straight into `format!("https://{}{}")`, so a
+/// pasted scheme produced `https://https://…`, which ESP-IDF's URL parser
+/// rejects outright: every primary request failed instantly and the hardcoded
+/// fallback silently served 100% of the traffic. The display kept working, so a
+/// privacy-motivated self-hosted node was simply never contacted, permanently.
+/// Returns `None` when nothing usable is left.
+pub fn normalize_endpoint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    // Keep only the authority: a pasted full URL would otherwise duplicate the
+    // API path that fetch_json appends.
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if authority.is_empty() || authority.chars().any(|c| c.is_whitespace() || c == '\0') {
+        return None;
+    }
+    Some(authority.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +376,77 @@ mod tests {
             LNBitsConnection::from_device_string("https://example.com/v1/lnurl,secret,EUR")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn test_from_device_string_requires_a_usable_scheme() {
+        // A scheme-less URL bech32-encodes into something no wallet can resolve,
+        // and plain http is rejected by LUD-01-conformant wallets. Both failed
+        // silently at configuration time and surfaced only once a customer's
+        // coins were already in the cash box.
+        assert!(LNBitsConnection::from_device_string("example.com/api/v1,s,EUR").is_err());
+        assert!(LNBitsConnection::from_device_string("http://example.com/api/v1,s,EUR").is_err());
+        // LUD-01's carve-outs, both of which the LNbits UI emits verbatim.
+        assert!(LNBitsConnection::from_device_string("http://localhost:5000/api/v1,s,EUR").is_ok());
+        assert!(LNBitsConnection::from_device_string("http://127.0.0.1/api/v1,s,EUR").is_ok());
+        assert!(LNBitsConnection::from_device_string("http://abc.onion/api/v1,s,EUR").is_ok());
+        // Not a carve-out: a host that merely *contains* one of those words.
+        assert!(
+            LNBitsConnection::from_device_string("http://localhost.evil.com/api/v1,s,EUR").is_err()
+        );
+    }
+
+    #[test]
+    fn test_from_device_string_rejects_satoshi_currency() {
+        // The backend reads a "sat" device as whole satoshis while this firmware
+        // always sends fiat cents: a 2 EUR coin would show "2.00 sat" and pay out
+        // 200 sats. There is no exchange rate offline, so rejection is the only
+        // correct answer.
+        assert!(LNBitsConnection::from_device_string("https://x.com/api/v1,s,sat").is_err());
+        assert!(LNBitsConnection::from_device_string("https://x.com/api/v1,s,SAT").is_err());
+        assert!(LNBitsConnection::from_device_string("https://x.com/api/v1,s,EUR").is_ok());
+    }
+
+    #[test]
+    fn test_from_device_string_rejects_overlong_fields() {
+        // splitn(3, ',') sweeps all trailing text into `currency`. Stored, it
+        // exceeds the 256-byte NVS read buffer, and esp-idf-svc reports that as
+        // Err — which used to panic the boot path into an unbreakable loop.
+        let long = "x".repeat(MAX_FIELD_LEN + 1);
+        assert!(
+            LNBitsConnection::from_device_string(&format!("https://x.com/api/v1,s,{long}"))
+                .is_err()
+        );
+        assert!(
+            LNBitsConnection::from_device_string(&format!("https://x.com/api/v1,{long},EUR"))
+                .is_err()
+        );
+    }
+
+    // --- endpoint normalisation / HTML escaping ---
+
+    #[test]
+    fn test_normalize_endpoint() {
+        assert_eq!(
+            normalize_endpoint("https://mempool.example.com/").as_deref(),
+            Some("mempool.example.com")
+        );
+        assert_eq!(
+            normalize_endpoint("  http://node.local:3006/api/  ").as_deref(),
+            Some("node.local:3006")
+        );
+        assert_eq!(
+            normalize_endpoint("mempool.space").as_deref(),
+            Some("mempool.space")
+        );
+        assert_eq!(normalize_endpoint("   "), None);
+        assert_eq!(normalize_endpoint("https://"), None);
+        assert_eq!(normalize_endpoint("bad host"), None);
+    }
+
+    #[test]
+    fn test_html_escape_closes_attributes() {
+        assert_eq!(html_escape("a\"b<c>&d'e"), "a&quot;b&lt;c&gt;&amp;d&#39;e");
     }
 
     #[test]
