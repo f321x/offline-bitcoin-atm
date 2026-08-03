@@ -79,6 +79,14 @@ static LAST_PROGRESS_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// a ~30s redraw. 180s leaves generous headroom above that.
 const WATCHDOG_STALL_SECS: u64 = 180;
 
+/// After this much longer with no progress, restart. Every panel interaction
+/// after the constructor sits in an unbounded busy-wait that only a reset can
+/// break, and a frozen ATM otherwise needs someone to physically power-cycle it.
+/// A restart is now safe to do blind: credit in flight is persisted to NVS, and
+/// the boot gate catches a genuinely stuck panel and stops in a visible,
+/// coin-rejecting state instead of running blind.
+const WATCHDOG_REBOOT_SECS: u64 = 600;
+
 fn heartbeat() {
     let now = (unsafe { esp_idf_svc::sys::esp_timer_get_time() } / 1000) as u32;
     LAST_PROGRESS_MS.store(now, std::sync::atomic::Ordering::Relaxed);
@@ -109,10 +117,13 @@ fn spawn_stall_watchdog() {
             }
             log::error!(
                 "State machine has made no progress for {}s — coin acceptor forced \
-                 CLOSED. The display driver has most likely hung on BUSY; power-cycle \
-                 after checking the panel.",
+                 CLOSED. The display driver has most likely hung on BUSY.",
                 idle_ms / 1000
             );
+            if u64::from(idle_ms) > WATCHDOG_REBOOT_SECS * 1000 {
+                log::error!("Still stalled after {WATCHDOG_REBOOT_SECS}s — restarting.");
+                unsafe { esp_idf_svc::sys::esp_restart() };
+            }
         }
     });
 }
@@ -1159,7 +1170,10 @@ fn main() {
                     // Grace period: the QR takes seconds to appear on e-paper,
                     // and cancelling it destroys the code irrecoverably.
                     if start_time.elapsed() >= QR_GRACE_PERIOD && input.is_active() {
-                        log::info!("Button pressed - Resetting");
+                        // The code stays claimable: it has no expiry and the ATM
+                        // is offline, so "reset" clears the pixels and the RAM
+                        // counter but revokes nothing.
+                        log::info!("Button pressed - clearing the withdraw screen");
                         current_amount_cents = 0;
                         app_state = AppState::Idle;
                         break;

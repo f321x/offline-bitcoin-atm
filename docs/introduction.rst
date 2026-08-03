@@ -18,8 +18,9 @@ protocol:
 
 1. On setup you pair the device with an LNbits wallet + FOSSA extension, which
    gives the ATM a shared secret and an API base URL.
-2. When coins are inserted, the firmware encrypts the amount and a nonce into a
-   compact, signed payload and encodes it as a bech32 ``LNURL`` string.
+2. When coins are inserted, the firmware encrypts the amount and a random PIN
+   into a compact payload (AES-256-CBC under the shared secret — encrypted, not
+   signed) and encodes it as a bech32 ``LNURL`` string.
 3. That string is shown as a QR code. When the user's wallet follows it, the
    *wallet's* internet connection talks to your LNbits server, which validates
    the payload and pays out — so only the user's phone needs to be online, never
@@ -27,6 +28,19 @@ protocol:
 
 This is what lets the ATM operate in places without WiFi, while still settling
 real Lightning payments.
+
+.. warning::
+
+   The displayed QR code is a **bearer instrument**. The payload carries no
+   expiry and no device or session identifier, and the ATM is offline, so it
+   cannot revoke what it has minted: anyone who photographs the screen while the
+   code is up can race the customer to redeem it. LNbits rejects a second
+   redemption of a claimed payload, so the exposure is a race for a single use
+   rather than unlimited replay — but a code left on screen (the ATM shows it for
+   up to 10 minutes, and an e-paper panel keeps the last image with no power at
+   all) stays redeemable until it is claimed or overwritten. Site the ATM where
+   the screen is not overlooked, and treat "reset" as discarding a code that
+   remains valid rather than cancelling it.
 
 State machine
 -------------
