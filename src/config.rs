@@ -13,6 +13,7 @@ const KEY_CURRENCY: &str = "currency";
 const KEY_DISPLAY_TYPE: &str = "display_type";
 const KEY_BOARD_TYPE: &str = "board_type";
 const KEY_ROTATION: &str = "rotation";
+const KEY_PENDING_CENTS: &str = "pending_cents";
 
 // OrangeClock NVS keys (all ≤15 chars)
 const KEY_OC_ENABLED: &str = "oc_enabled";
@@ -143,6 +144,40 @@ impl Config {
         match self.nvs.get_str(KEY_ROTATION, &mut buf)? {
             Some(s) => Ok(s.to_string()),
             None => Ok(DEFAULT_ROTATION.to_string()),
+        }
+    }
+
+    // --- In-flight transaction credit ---
+
+    /// Persist money that has been taken from the customer but not yet turned
+    /// into a displayed LNURL.
+    ///
+    /// The running total otherwise lives only in a stack local, and the window
+    /// is long by design (the 6-minute idle timer restarts after every coin), so
+    /// any reset in the middle of a deposit silently destroyed credit for coins
+    /// that were already in the cash box, with nothing but a log line on a serial
+    /// port nobody is watching. The realistic trigger is external: the 12V
+    /// acceptor step-up browning out the rail during an e-paper refresh, a mains
+    /// cut, or an operator power-cycle.
+    ///
+    /// Written once per accepted coin. NVS wear-levels across its partition and
+    /// a busy ATM sees a few hundred coins a day, so this is well inside the
+    /// flash's endurance.
+    pub fn set_pending_credit(&mut self, cents: u64) -> Result<(), esp_idf_svc::sys::EspError> {
+        self.nvs
+            .set_u32(KEY_PENDING_CENTS, cents.min(u32::MAX as u64) as u32)
+    }
+
+    /// Credit left over from a session that was interrupted before its QR was
+    /// drawn. Zero when there is nothing outstanding.
+    pub fn get_pending_credit(&self) -> u64 {
+        match self.nvs.get_u32(KEY_PENDING_CENTS) {
+            Ok(Some(v)) => u64::from(v),
+            Ok(None) => 0,
+            Err(e) => {
+                log::error!("Failed to read pending credit: {e:?}");
+                0
+            }
         }
     }
 

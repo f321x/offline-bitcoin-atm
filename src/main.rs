@@ -60,6 +60,13 @@ type DisplaySpi = crate::display::NoSpi;
 const IDLE_REFRESH_SECS: u64 = 43200; // 12 hours
 const COIN_TIMEOUT_SECS: u64 = 360; // 6 minutes
 const QR_DISPLAY_TIMEOUT_SECS: u64 = 600; // 10 minutes
+/// How long the withdraw QR ignores the cancel control after being drawn.
+/// The same control confirms the deposit and cancels the code, the e-paper
+/// refresh takes seconds, and cancelling destroys a code that cannot be
+/// recovered — so an impatient second press must not land on it.
+const QR_GRACE_PERIOD: Duration = Duration::from_secs(3);
+/// How long an interrupted session's recovered credit waits to be claimed.
+const RECOVERY_CLAIM_SECS: u64 = 600;
 const BOOT_BUTTON_GPIO: u8 = 0;
 const ATM_SCREEN_TIMEOUT_SECS: u64 = 60; // OrangeClock: show ATM home for 60s after button press
 
@@ -302,6 +309,14 @@ fn report_swallowed_coin(
         log::error!("Could not draw the unrecognised-coin screen: {e}");
     }
     thread::sleep(Duration::from_secs(5));
+}
+
+/// Record credit that is in the machine but not yet paid out, so a reset cannot
+/// silently destroy money that is already in the cash box.
+fn persist_credit(config: &mut config::Config, cents: u64) {
+    if let Err(e) = config.set_pending_credit(cents) {
+        log::error!("Failed to persist pending credit ({cents} cents): {e:?}");
+    }
 }
 
 fn format_amount(cents: u64, currency: &str) -> String {
@@ -714,6 +729,54 @@ fn main() {
         &lnbits_connection.currency,
     );
 
+    // A session interrupted between the first coin and the QR left its credit in
+    // NVS. Deliberately NOT resumed straight into WithdrawReady: make_lnurl mints
+    // a fresh, independently claimable code on every call, so a customer who had
+    // already scanned could cut the power and be paid a second time. Require
+    // someone to claim it, and if nobody does, discard it loudly — the NVS record
+    // plus this log line is what the operator reconciles the cash box against.
+    let recovered_cents = config.get_pending_credit();
+    if recovered_cents > 0 {
+        log::warn!("Recovered {recovered_cents} cents from an interrupted session");
+        let body = format!(
+            "{} was inserted before the machine restarted and has NOT been paid out. \
+             Press the button within 10 minutes to continue, or contact the operator.",
+            format_amount(recovered_cents, &lnbits_connection.currency)
+        );
+        if let Err(e) = display.show_message(&mut spi, &mut delay, "Interrupted transaction", &body)
+        {
+            log::error!("Could not draw the interrupted-transaction screen: {e}");
+        }
+        input.clear_activation();
+        let waited = Instant::now();
+        let mut claimed = false;
+        let mut led_on = false;
+        while waited.elapsed().as_secs() < RECOVERY_CLAIM_SECS {
+            heartbeat();
+            if input.is_active() {
+                claimed = true;
+                break;
+            }
+            let should_be_on = waited.elapsed().as_millis() % 1000 < 500;
+            if should_be_on != led_on {
+                led_on = should_be_on;
+                input.set_led(should_be_on);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        input.set_led(false);
+        if claimed {
+            current_amount_cents = recovered_cents;
+            app_state = AppState::CountingCoins(current_amount_cents);
+        } else {
+            log::error!(
+                "Nobody claimed the {recovered_cents} cents recovered from the interrupted \
+                 session — discarding. Reconcile against the cash box."
+            );
+            persist_credit(&mut config, 0);
+        }
+    }
+
     loop {
         heartbeat();
 
@@ -789,6 +852,7 @@ fn main() {
                         heartbeat();
                         if let Some(cents) = coin_detector.check_for_coin() {
                             current_amount_cents = cents;
+                            persist_credit(&mut config, current_amount_cents);
                             app_state = AppState::CountingCoins(current_amount_cents);
                             break;
                         }
@@ -932,6 +996,7 @@ fn main() {
                         }
                         coins::CoinInteraction::Coin(val) => {
                             current_amount_cents = val;
+                            persist_credit(&mut config, current_amount_cents);
                             app_state = AppState::CountingCoins(current_amount_cents);
                         }
                     }
@@ -970,12 +1035,14 @@ fn main() {
                         // be added before the LNURL amount is fixed.
                         coins::CoinInteraction::Timeout { trailing_cents } => {
                             current_amount_cents += trailing_cents;
+                            persist_credit(&mut config, current_amount_cents);
                             log::info!("Coin timeout, auto-proceeding to withdrawal");
                             app_state = AppState::WithdrawReady(current_amount_cents);
                             break;
                         }
                         coins::CoinInteraction::Button { trailing_cents } => {
                             current_amount_cents += trailing_cents;
+                            persist_credit(&mut config, current_amount_cents);
                             log::info!("Button pressed - Finishing deposit");
                             app_state = AppState::WithdrawReady(current_amount_cents);
                             break;
@@ -994,6 +1061,7 @@ fn main() {
                         }
                         coins::CoinInteraction::Coin(val) => {
                             current_amount_cents += val;
+                            persist_credit(&mut config, current_amount_cents);
                             log::info!("Added {}, Total: {}", val, current_amount_cents);
                             if let Err(e) = display.show_inserted_amount(
                                 &mut spi,
@@ -1008,6 +1076,10 @@ fn main() {
             }
             AppState::WithdrawReady(amount) => {
                 log::info!("State: WithdrawReady - {}", amount);
+                // Every make_lnurl call mints a fresh, independently claimable
+                // code, so this must happen exactly once per attempt to display
+                // one — and the credit may only be released once a code has
+                // actually reached the glass.
                 let lnurl_str = lnurl::make_lnurl(
                     &lnbits_connection.base_url,
                     &lnbits_connection.atm_secret,
@@ -1016,13 +1088,60 @@ fn main() {
 
                 if let Err(e) = display.show_qr(&mut spi, &mut delay, &lnurl_str) {
                     log::error!("Display QR error: {}", e);
+                    // Falling through here used to zero current_amount_cents on
+                    // both exits, as if the payout had happened: the coins were
+                    // already spent and the LNURL — fresh salt, fresh PIN — only
+                    // ever existed in this stack frame, so it was unrecoverable.
+                    // Keep the credit and say so. Re-entering the state mints a
+                    // new code, which is safe precisely because this one was
+                    // never shown to anyone.
+                    let body = format!(
+                        "{} was inserted and has NOT been paid out. Do not walk away — \
+                         press the button to try again, and contact the operator if it \
+                         keeps failing.",
+                        format_amount(amount, &lnbits_connection.currency)
+                    );
+                    if let Err(e) =
+                        display.show_message(&mut spi, &mut delay, "Payout failed", &body)
+                    {
+                        log::error!("Could not draw the payout-failure screen: {e}");
+                    }
+
+                    input.clear_activation();
+                    let waited = Instant::now();
+                    let mut led_on = false;
+                    while waited.elapsed().as_secs() < QR_DISPLAY_TIMEOUT_SECS {
+                        heartbeat();
+                        if input.is_active() {
+                            break;
+                        }
+                        // Fast double-blink: visibly not the steady payout blink.
+                        let should_be_on = waited.elapsed().as_millis() % 400 < 200;
+                        if should_be_on != led_on {
+                            led_on = should_be_on;
+                            input.set_led(should_be_on);
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    // Stay in WithdrawReady(amount): retry with a new code.
+                    continue;
                 }
 
+                // The code is on the glass. From here the money is committed, so
+                // the crash-recovery record must go — otherwise a power cut now
+                // would resurrect the credit and pay for the same coins twice.
+                persist_credit(&mut config, 0);
+
+                // A press consumed by the transition into this screen must not
+                // also dismiss it, and neither should an impatient second one.
+                input.clear_activation();
                 let start_time = Instant::now();
                 let mut led_on = false;
                 loop {
                     heartbeat();
-                    if input.is_active() {
+                    // Grace period: the QR takes seconds to appear on e-paper,
+                    // and cancelling it destroys the code irrecoverably.
+                    if start_time.elapsed() >= QR_GRACE_PERIOD && input.is_active() {
                         log::info!("Button pressed - Resetting");
                         current_amount_cents = 0;
                         app_state = AppState::Idle;
