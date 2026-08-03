@@ -267,7 +267,7 @@ impl Config {
         };
 
         let price_currency = match self.nvs.get_str(KEY_OC_CURRENCY, &mut buf)? {
-            Some(s) => PriceCurrency::from_str(s),
+            Some(s) => PriceCurrency::from_code(s),
             None => PriceCurrency::USD,
         };
 

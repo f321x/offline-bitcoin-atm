@@ -24,7 +24,10 @@ pub enum PriceCurrency {
 }
 
 impl PriceCurrency {
-    pub fn from_str(s: &str) -> Self {
+    // Not `from_str`: that name shadows `std::str::FromStr::from_str` closely
+    // enough that clippy rejects it, and this parser is infallible by design
+    // (anything unrecognised is USD), which `FromStr` cannot express cleanly.
+    pub fn from_code(s: &str) -> Self {
         match s {
             "EUR" => PriceCurrency::EUR,
             _ => PriceCurrency::USD,
@@ -597,9 +600,9 @@ mod tests {
 
     #[test]
     fn test_price_currency_roundtrip() {
-        assert_eq!(PriceCurrency::from_str("USD"), PriceCurrency::USD);
-        assert_eq!(PriceCurrency::from_str("EUR"), PriceCurrency::EUR);
-        assert_eq!(PriceCurrency::from_str("unknown"), PriceCurrency::USD);
+        assert_eq!(PriceCurrency::from_code("USD"), PriceCurrency::USD);
+        assert_eq!(PriceCurrency::from_code("EUR"), PriceCurrency::EUR);
+        assert_eq!(PriceCurrency::from_code("unknown"), PriceCurrency::USD);
         assert_eq!(PriceCurrency::USD.as_str(), "USD");
         assert_eq!(PriceCurrency::EUR.as_str(), "EUR");
     }

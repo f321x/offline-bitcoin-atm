@@ -93,97 +93,6 @@ pub fn parse_touch_point(frame: &[u8; 8]) -> Option<(u16, u16)> {
     Some((x, y))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn first_press_is_an_edge() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-    }
-
-    #[test]
-    fn held_press_is_edge_only_once() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-        assert!(!d.update(true, 110));
-        assert!(!d.update(true, 200));
-    }
-
-    #[test]
-    fn release_then_press_after_debounce_is_new_edge() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-        assert!(!d.update(false, 120)); // release
-        assert!(d.update(true, 200)); // 80ms after release >= 50ms
-    }
-
-    #[test]
-    fn bounce_within_debounce_window_is_ignored() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-        assert!(!d.update(false, 110)); // release at 110
-        assert!(!d.update(true, 140)); // 30ms after release < 50ms -> ignored
-    }
-
-    #[test]
-    fn release_alone_never_edges() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(!d.update(false, 100));
-        assert!(!d.update(false, 200));
-    }
-
-    #[test]
-    fn suppressed_press_needs_a_real_release_first() {
-        // The tap that confirmed the deposit must not also cancel the withdraw
-        // QR it produced. After suppression a still-held finger yields nothing,
-        // and a lone dropped read inside the debounce window yields nothing
-        // either — only a genuine release plus a fresh press counts.
-        let mut d = EdgeDebouncer::new(200);
-        d.suppress_until_release(1000);
-        assert!(!d.update(true, 1050), "held finger must not re-trigger");
-        assert!(!d.update(false, 1100), "release is never an edge");
-        assert!(
-            !d.update(true, 1150),
-            "re-press inside the debounce window must be ignored"
-        );
-        assert!(!d.update(false, 1200));
-        assert!(d.update(true, 1450), "a real later press must be accepted");
-    }
-
-    // --- parse_touch_point (AXS15231B report interpretation) ---
-
-    #[test]
-    fn frozen_wedged_frame_is_not_a_touch() {
-        // The exact frame a wedged touch MCU emits on the JC3248W535C
-        // (observed on hardware): decodes as count=2, x=y=514 — plausible
-        // enough that the vendor driver's count-only acceptance would report
-        // a permanently held touch. The non-zero status byte must reject it.
-        assert_eq!(parse_touch_point(&[0x02; 8]), None);
-    }
-
-    #[test]
-    fn idle_frames_are_not_touches() {
-        // status 0 but zero points (plain idle poll)
-        assert_eq!(parse_touch_point(&[0u8; 8]), None);
-        // non-zero status (gesture report) even with a non-zero count
-        assert_eq!(
-            parse_touch_point(&[0x01, 0x01, 0x00, 0x40, 0x00, 0x40, 0, 0]),
-            None
-        );
-    }
-
-    #[test]
-    fn valid_point_frame_extracts_masked_12bit_coords() {
-        // status 0, one point, x = 0x12C = 300, y = 0x1E0 = 480. The high
-        // nibble of the coordinate high bytes carries event flags (0xF here)
-        // and must not leak into the coordinates.
-        let frame = [0x00, 0x01, 0xF1, 0x2C, 0xF1, 0xE0, 0x00, 0x00];
-        assert_eq!(parse_touch_point(&frame), Some((300, 480)));
-    }
-}
-
 /// Abstraction over the ATM's single confirm/cancel control plus its status LED.
 ///
 /// `is_active` reports "the user actuated the control", exactly once per
@@ -486,3 +395,94 @@ pub use esp_impl::ButtonInput;
 
 #[cfg(feature = "jc3248")]
 pub use esp_impl::TouchInput;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_press_is_an_edge() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+    }
+
+    #[test]
+    fn held_press_is_edge_only_once() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+        assert!(!d.update(true, 110));
+        assert!(!d.update(true, 200));
+    }
+
+    #[test]
+    fn release_then_press_after_debounce_is_new_edge() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+        assert!(!d.update(false, 120)); // release
+        assert!(d.update(true, 200)); // 80ms after release >= 50ms
+    }
+
+    #[test]
+    fn bounce_within_debounce_window_is_ignored() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+        assert!(!d.update(false, 110)); // release at 110
+        assert!(!d.update(true, 140)); // 30ms after release < 50ms -> ignored
+    }
+
+    #[test]
+    fn release_alone_never_edges() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(!d.update(false, 100));
+        assert!(!d.update(false, 200));
+    }
+
+    #[test]
+    fn suppressed_press_needs_a_real_release_first() {
+        // The tap that confirmed the deposit must not also cancel the withdraw
+        // QR it produced. After suppression a still-held finger yields nothing,
+        // and a lone dropped read inside the debounce window yields nothing
+        // either — only a genuine release plus a fresh press counts.
+        let mut d = EdgeDebouncer::new(200);
+        d.suppress_until_release(1000);
+        assert!(!d.update(true, 1050), "held finger must not re-trigger");
+        assert!(!d.update(false, 1100), "release is never an edge");
+        assert!(
+            !d.update(true, 1150),
+            "re-press inside the debounce window must be ignored"
+        );
+        assert!(!d.update(false, 1200));
+        assert!(d.update(true, 1450), "a real later press must be accepted");
+    }
+
+    // --- parse_touch_point (AXS15231B report interpretation) ---
+
+    #[test]
+    fn frozen_wedged_frame_is_not_a_touch() {
+        // The exact frame a wedged touch MCU emits on the JC3248W535C
+        // (observed on hardware): decodes as count=2, x=y=514 — plausible
+        // enough that the vendor driver's count-only acceptance would report
+        // a permanently held touch. The non-zero status byte must reject it.
+        assert_eq!(parse_touch_point(&[0x02; 8]), None);
+    }
+
+    #[test]
+    fn idle_frames_are_not_touches() {
+        // status 0 but zero points (plain idle poll)
+        assert_eq!(parse_touch_point(&[0u8; 8]), None);
+        // non-zero status (gesture report) even with a non-zero count
+        assert_eq!(
+            parse_touch_point(&[0x01, 0x01, 0x00, 0x40, 0x00, 0x40, 0, 0]),
+            None
+        );
+    }
+
+    #[test]
+    fn valid_point_frame_extracts_masked_12bit_coords() {
+        // status 0, one point, x = 0x12C = 300, y = 0x1E0 = 480. The high
+        // nibble of the coordinate high bytes carries event flags (0xF here)
+        // and must not leak into the coordinates.
+        let frame = [0x00, 0x01, 0xF1, 0x2C, 0xF1, 0xE0, 0x00, 0x00];
+        assert_eq!(parse_touch_point(&frame), Some((300, 480)));
+    }
+}
