@@ -10,9 +10,11 @@ framework. At its heart is a state-machine loop with a dual-core design.
 Dual-core design
 ----------------
 
-- **Core 1 (main):** runs the ATM state machine —
+- **Core 1 (main):** runs the ATM state machine (pinned by
+  ``CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1`` in ``sdkconfig.defaults``) —
   ``Idle → CountingCoins → WithdrawReady``.
-- **Core 0 (background):** runs the BlockClock/OrangeClock mempool data fetcher
+- **Core 0 (background):** runs the WiFi/lwIP stack and the
+  BlockClock/OrangeClock mempool data fetcher
   when enabled, spawned via the FreeRTOS ``xTaskCreatePinnedToCore`` API.
 
 The application state is the ``AppState`` enum (``state.rs``): ``Idle``,

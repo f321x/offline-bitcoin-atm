@@ -44,8 +44,8 @@ The Rust toolchain is pinned to `channel = "esp"` in `rust-toolchain.toml`. Targ
 
 The firmware is a state machine loop in `main.rs` with a dual-core design:
 
-- **Core 1 (main):** Runs the ATM state machine — `Idle → CountingCoins → WithdrawReady`
-- **Core 0 (background):** Runs the OrangeClock mempool data fetcher when enabled, spawned via FreeRTOS `xTaskCreatePinnedToCore`
+- **Core 1 (main):** Runs the ATM state machine — `Idle → CountingCoins → WithdrawReady`. The ESP-IDF main task is pinned there by `CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1` in `sdkconfig.defaults`; without that setting it defaults to Core 0 and shares a core with the WiFi task.
+- **Core 0 (background):** Runs the WiFi/lwIP stack and the OrangeClock mempool data fetcher when enabled, spawned via FreeRTOS `xTaskCreatePinnedToCore`
 
 ### Modules
 

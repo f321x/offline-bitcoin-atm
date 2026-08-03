@@ -15,6 +15,12 @@ component OcTile inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <color> value-color: white;
+    // A disabled or unavailable item resolves to an empty string. Without this
+    // the card still renders — a labelled tile with nothing under it — so a
+    // stock unit (Moscow Time unchecked by default) permanently showed an empty
+    // "MOSCOW" card, and an operator who picked only unimplemented items got
+    // three blank tiles forever.
+    visible: root.value != "";
     background: #ffffff0a;
     border-radius: 12px;
     border-width: 1px;

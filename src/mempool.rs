@@ -135,6 +135,34 @@ pub struct MempoolData {
     pub mempool_count: Option<u64>,
 }
 
+impl MempoolData {
+    /// Overwrite only the fields `fresh` actually carries.
+    ///
+    /// Each fetch cycle starts from `Default` and fills in whatever succeeded,
+    /// so wholesale replacement threw away values that were merely un-refreshed
+    /// this cycle rather than genuinely gone.
+    // Called by the ESP-only fetcher loop and by the host tests below.
+    #[allow(dead_code)]
+    pub fn merge_fresh(&mut self, fresh: &MempoolData) {
+        macro_rules! take_fresh {
+            ($($field:ident),+ $(,)?) => {
+                $(if fresh.$field.is_some() { self.$field = fresh.$field; })+
+            };
+        }
+        take_fresh!(
+            block_height,
+            price_usd,
+            price_eur,
+            fee_fastest,
+            fee_half_hour,
+            fee_hour,
+            difficulty_progress,
+            difficulty_change,
+            mempool_count,
+        );
+    }
+}
+
 // --- Serde models for API responses ---
 
 #[derive(Deserialize, Debug)]
@@ -208,10 +236,21 @@ mod fetcher {
     const FETCH_INTERVAL_SECS: u64 = 300;
     /// Shorter retry interval when WiFi is disconnected
     const WIFI_RETRY_SECS: u64 = 30;
-    /// Max response body size to prevent heap exhaustion
-    const MAX_RESPONSE_BYTES: usize = 4096;
+    /// Max response body size, to bound heap use.
+    ///
+    /// /api/mempool embeds the full fee_histogram, so its size tracks the
+    /// backlog: measured at 4285-4323 bytes on both mempool.space and the
+    /// hardcoded fallback, i.e. just over the old 4096 cap. Truncation produced
+    /// invalid JSON, so the Mempool Size row vanished whenever the backlog was
+    /// normal and reappeared when it dropped — and if it was the only enabled
+    /// item, the OrangeClock screen never appeared at all.
+    const MAX_RESPONSE_BYTES: usize = 32 * 1024;
+    /// Consecutive all-endpoints-failed cycles before the displayed snapshot is
+    /// cleared instead of being shown as if it were current.
+    const MAX_STALE_CYCLES: u32 = 3;
 
-    /// Shared state between background fetcher (Core 0) and main loop (Core 1)
+    /// Shared state between the background fetcher (Core 0) and the state
+    /// machine (Core 1, via CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1).
     pub type SharedMempoolData = Arc<Mutex<Option<MempoolData>>>;
 
     /// Context passed to the FreeRTOS task
@@ -241,9 +280,13 @@ mod fetcher {
                 c"oc_fetch".as_ptr(),
                 16384, // 16KB: TLS handshake + HTTP + serde needs headroom
                 ctx_ptr,
+                // Below the main task's priority is not enough on its own (the
+                // WiFi task at 23 also lives on Core 0), but with the state
+                // machine moved to Core 1 by CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1
+                // this keeps all network work on Core 0 where it belongs.
                 5,
                 &mut handle,
-                0, // Core 0
+                0, // Core 0 — alongside WiFi/lwIP, away from the state machine
             );
             if ret != 1 {
                 // pdPASS = 1
@@ -265,6 +308,7 @@ mod fetcher {
     }
 
     fn fetcher_loop(ctx: &mut FetcherContext) {
+        let mut failed_cycles = 0u32;
         loop {
             if !ctx.wifi.is_connected() {
                 log::info!("OrangeClock: WiFi disconnected, reconnecting...");
@@ -274,18 +318,49 @@ mod fetcher {
 
             if ctx.wifi.is_connected() {
                 let data = fetch_all_data(&ctx.config);
-                if let Ok(mut guard) = ctx.shared.lock() {
-                    if data != MempoolData::default() {
-                        *guard = Some(data);
-                    } else {
-                        log::warn!(
-                            "OrangeClock: all API requests failed, not updating display data"
+                if data == MempoolData::default() {
+                    failed_cycles += 1;
+                    log::warn!(
+                        "OrangeClock: all API requests failed ({} consecutive cycles)",
+                        failed_cycles
+                    );
+                    if failed_cycles >= MAX_STALE_CYCLES {
+                        // `is_connected` is pure 802.11 association, not internet
+                        // reachability: with the AP up but the WAN or DHCP dead,
+                        // every fetch fails forever while the panel keeps showing
+                        // a block height and a price from days ago as if live.
+                        // Association loss already clears to None; make an
+                        // unreachable internet behave the same instead of
+                        // freezing the last good snapshot indefinitely.
+                        log::error!(
+                            "OrangeClock: no successful fetch for {} cycles — clearing \
+                             stale data rather than showing it as current",
+                            failed_cycles
                         );
+                        if let Ok(mut guard) = ctx.shared.lock() {
+                            *guard = None;
+                        }
+                    }
+                } else {
+                    failed_cycles = 0;
+                    if let Ok(mut guard) = ctx.shared.lock() {
+                        // Merge field by field. `fetch_all_data` starts from
+                        // Default and only fills what succeeded, so replacing the
+                        // whole snapshot destroyed last-known-good values the
+                        // guard was meant to preserve: one failed /prices cycle
+                        // dropped the price row, re-centred the remaining rows and
+                        // triggered a full e-paper refresh — then reversed it five
+                        // minutes later, so a flapping endpoint made the panel
+                        // oscillate.
+                        let mut merged = guard.clone().unwrap_or_default();
+                        merged.merge_fresh(&data);
+                        *guard = Some(merged);
                     }
                 }
                 std::thread::sleep(Duration::from_secs(FETCH_INTERVAL_SECS));
             } else {
                 log::warn!("OrangeClock: WiFi not available, clearing data");
+                failed_cycles = 0;
                 if let Ok(mut guard) = ctx.shared.lock() {
                     *guard = None;
                 }
@@ -404,8 +479,15 @@ mod fetcher {
                 Ok(0) => break,
                 Ok(n) => {
                     if body.len() + n > MAX_RESPONSE_BYTES {
-                        log::warn!("OrangeClock: response too large for {}, truncating", url);
-                        break;
+                        // Returning the prefix handed serde a truncated document
+                        // that could only fail to parse; say so instead of
+                        // pretending the request succeeded.
+                        log::error!(
+                            "OrangeClock: response from {} exceeds {} bytes, discarding",
+                            url,
+                            MAX_RESPONSE_BYTES
+                        );
+                        return None;
                     }
                     if let Ok(s) = core::str::from_utf8(&buf[..n]) {
                         body.push_str(s);
@@ -552,6 +634,63 @@ mod tests {
         let json = r#"{"count":18900,"vsize":67890000,"total_fee":1234567,"fee_histogram":[]}"#;
         let resp: MempoolStatsResponse = serde_json::from_str(json).unwrap();
         assert_eq!(resp.count, 18900);
+    }
+
+    #[test]
+    fn test_serde_mempool_response_with_realistic_histogram() {
+        // The real /api/mempool body carries a few hundred fee_histogram pairs
+        // and measured 4285-4323 bytes — just over the old 4 KB response cap,
+        // which truncated it into invalid JSON and made the Mempool Size row
+        // disappear whenever the backlog was normal. An empty histogram in the
+        // fixture hid that entirely.
+        // Mirrors the real shape: a long non-terminating fee-rate float and a
+        // vsize, e.g. [104.16826923076923,2504].
+        let histogram: String = (0..225)
+            .map(|i| {
+                format!(
+                    "[{}.{:014},{}]",
+                    i + 1,
+                    (i as u64 + 7) * 1_357_913,
+                    (i + 1) * 137
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let json = format!(
+            r#"{{"count":18900,"vsize":67890000,"total_fee":1234567,"fee_histogram":[{histogram}]}}"#
+        );
+        assert!(
+            json.len() > 4096,
+            "fixture must exceed the old cap to be meaningful (len {})",
+            json.len()
+        );
+        let resp: MempoolStatsResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(resp.count, 18900);
+    }
+
+    #[test]
+    fn test_merge_fresh_keeps_last_known_good() {
+        // A cycle where /prices fails must not delete a price that was fetched
+        // five minutes ago: dropping it removes the row, re-centres the layout
+        // and triggers a full e-paper refresh, which reverses when the endpoint
+        // recovers — so a flapping endpoint made the panel oscillate.
+        let mut current = MempoolData {
+            block_height: Some(890_000),
+            price_usd: Some(87_000),
+            price_eur: Some(82_000),
+            fee_fastest: Some(5),
+            ..Default::default()
+        };
+        let partial = MempoolData {
+            block_height: Some(890_001),
+            fee_fastest: Some(7),
+            ..Default::default()
+        };
+        current.merge_fresh(&partial);
+        assert_eq!(current.block_height, Some(890_001));
+        assert_eq!(current.fee_fastest, Some(7));
+        assert_eq!(current.price_usd, Some(87_000), "price must survive");
+        assert_eq!(current.price_eur, Some(82_000), "price must survive");
     }
 
     #[test]
