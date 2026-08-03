@@ -87,6 +87,61 @@ pub fn format_fees(fastest: u32, half_hour: u32, hour: u32) -> String {
     format!("{}/{}/{}", fastest, half_hour, hour)
 }
 
+/// Greedy word-wrap for the fixed-width fonts the e-paper screens use.
+///
+/// Honours existing newlines, then packs words into lines of at most
+/// `max_chars`. A single word longer than the line is hard-split rather than
+/// allowed to overflow: `embedded-graphics` silently discards out-of-range
+/// pixels and its `DrawTarget` error is `Infallible`, so an over-long line does
+/// not fail — it just disappears, which is the worst possible outcome for a
+/// screen whose whole job is to explain that something went wrong.
+// Used by the e-paper message renderer and the host tests below; the jc3248
+// build lets Slint wrap its own text, hence the allow. Do NOT cfg-gate this to
+// the classic build — the host tests compile with --no-default-features.
+#[allow(dead_code)]
+pub fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
+    let max_chars = max_chars.max(1);
+    let mut lines = Vec::new();
+
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let mut word = word;
+            // Hard-split anything that cannot fit on a line of its own.
+            while word.chars().count() > max_chars {
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
+                let split_at = word
+                    .char_indices()
+                    .nth(max_chars)
+                    .map(|(i, _)| i)
+                    .unwrap_or(word.len());
+                let (head, tail) = word.split_at(split_at);
+                lines.push(head.to_string());
+                word = tail;
+            }
+            if word.is_empty() {
+                continue;
+            }
+            let fits =
+                line.is_empty() || line.chars().count() + 1 + word.chars().count() <= max_chars;
+            if fits {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+            } else {
+                lines.push(std::mem::take(&mut line));
+                line.push_str(word);
+            }
+        }
+        lines.push(line);
+    }
+
+    lines
+}
+
 /// Parse a value from URL-encoded form data (`key=value&key2=value2`), as
 /// submitted by the WiFi config portal. `'+'` must be decoded to a space
 /// BEFORE percent-decoding so an encoded literal plus (`%2B`) survives —
@@ -223,6 +278,47 @@ mod tests {
         assert_eq!(format_thousands(100_000), "100,000");
         assert_eq!(format_thousands(1_234_567), "1,234,567");
         assert_eq!(format_thousands(u64::MAX), "18,446,744,073,709,551,615");
+    }
+
+    // --- wrap_text (fault/message screens) ---
+
+    #[test]
+    fn test_wrap_text_greedy_packing() {
+        assert_eq!(
+            wrap_text("the coin was not recognised", 12),
+            vec![
+                "the coin was".to_string(),
+                "not".to_string(),
+                "recognised".to_string()
+            ]
+        );
+        // Exact fit must not spill onto a second line.
+        assert_eq!(wrap_text("abcd efg", 8), vec!["abcd efg".to_string()]);
+        assert_eq!(
+            wrap_text("abcd efgh", 8),
+            vec!["abcd".to_string(), "efgh".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_wrap_text_preserves_paragraphs() {
+        assert_eq!(
+            wrap_text("one\n\ntwo", 10),
+            vec!["one".to_string(), String::new(), "two".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_wrap_text_hard_splits_overlong_words() {
+        // An un-splittable token must never be emitted longer than the line:
+        // the e-paper draw silently discards out-of-range pixels, so the text
+        // would vanish rather than overflow visibly.
+        let lines = wrap_text("short AAAAAAAAAAAAAAA", 6);
+        assert!(
+            lines.iter().all(|l| l.chars().count() <= 6),
+            "over-long word not hard-split: {lines:?}"
+        );
+        assert_eq!(lines.concat().matches('A').count(), 15);
     }
 
     // --- config-portal form parsing ---

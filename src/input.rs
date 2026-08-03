@@ -2,6 +2,11 @@
 //! touch (JC3248). The `EdgeDebouncer` here is platform-independent and unit-tested
 //! on the host; the device-specific `UserInput` implementations live in `esp_impl`.
 
+/// Distinct presses inside the press window that trigger the operator-only
+/// e-paper screen-clean gesture. Lives here (not in `main`) because
+/// `count_rapid_activations` returns as soon as the threshold is reached.
+pub const CLEAN_PRESS_THRESHOLD: u32 = 3;
+
 /// Debounced rising-edge detector for a touch/press signal.
 ///
 /// `update` is fed the raw "active now" reading plus a monotonic millisecond
@@ -157,10 +162,15 @@ mod tests {
 /// re-trigger state transitions. `count_rapid_activations` powers the e-paper
 /// screen-clean gesture; touch returns 1 (gesture intentionally disabled — a TFT
 /// has no ghosting to clear). `set_led` drives the button LED where present.
+///
+/// `set_led` takes `&self` (interior mutability) so the LED can be driven from
+/// inside a blocking `CoinDetector::wait_for_event`, which already holds an
+/// immutable borrow for the button poll. That is what keeps the lit button and
+/// the physically open coin slot in agreement.
 pub trait UserInput {
     fn is_active(&self) -> bool;
     fn count_rapid_activations(&self) -> u32;
-    fn set_led(&mut self, on: bool);
+    fn set_led(&self, on: bool);
 }
 
 #[cfg(feature = "esp")]
@@ -176,9 +186,9 @@ mod esp_impl {
     // ButtonInput (and its press-window timing) is only used by the e-paper boards;
     // the jc3248 build uses TouchInput instead, so gate it out there.
     #[cfg(not(feature = "jc3248"))]
-    const PRESS_WINDOW_SECS: u64 = 4;
+    use super::CLEAN_PRESS_THRESHOLD;
     #[cfg(not(feature = "jc3248"))]
-    const PRESS_DEBOUNCE_MS: u64 = 500;
+    const PRESS_WINDOW_SECS: u64 = 4;
     #[cfg(not(feature = "jc3248"))]
     const PRESS_POLL_MS: u64 = 50;
 
@@ -186,13 +196,17 @@ mod esp_impl {
     #[cfg(not(feature = "jc3248"))]
     pub struct ButtonInput {
         button: PinDriver<'static, Input>,
-        led: PinDriver<'static, Output>,
+        // RefCell so `UserInput::set_led` can take `&self` — see the trait docs.
+        led: std::cell::RefCell<PinDriver<'static, Output>>,
     }
 
     #[cfg(not(feature = "jc3248"))]
     impl ButtonInput {
         pub fn new(button: PinDriver<'static, Input>, led: PinDriver<'static, Output>) -> Self {
-            Self { button, led }
+            Self {
+                button,
+                led: std::cell::RefCell::new(led),
+            }
         }
     }
 
@@ -202,27 +216,55 @@ mod esp_impl {
             self.button.is_low()
         }
 
-        /// Count rapid presses within a time window (screen-clean trigger).
-        /// Mirrors the original `count_rapid_presses` exactly.
+        /// Count distinct presses within a time window (screen-clean trigger).
+        ///
+        /// Counts release→press EDGES, not samples: the previous level-sampling
+        /// version incremented on every poll the button read LOW, so a single
+        /// hold of ~1.05s already reached the 3-press threshold and a continuous
+        /// hold scored ~8 — handing an impatient user the operator-only clean
+        /// gesture and ~40s of a blank, dead-looking machine. Deciding early also
+        /// keeps the acceptor closed for a fraction of the time.
         fn count_rapid_activations(&self) -> u32 {
             let mut press_count = 1u32;
+            // The caller only gets here because the control read active, so the
+            // window opens with the press already in hand and in the `down` state.
+            let mut down = true;
+            let mut ever_released = false;
             let press_start = Instant::now();
-            thread::sleep(Duration::from_millis(PRESS_DEBOUNCE_MS));
             while press_start.elapsed() < Duration::from_secs(PRESS_WINDOW_SECS) {
-                if self.button.is_low() {
+                let active = self.button.is_low();
+                if active && !down {
                     press_count += 1;
-                    thread::sleep(Duration::from_millis(PRESS_DEBOUNCE_MS));
+                    // Enough evidence — stop holding the machine hostage for the
+                    // rest of the window.
+                    if press_count >= CLEAN_PRESS_THRESHOLD {
+                        return press_count;
+                    }
+                } else if !active {
+                    ever_released = true;
                 }
+                down = active;
                 thread::sleep(Duration::from_millis(PRESS_POLL_MS));
+            }
+            if !ever_released {
+                // Held for the whole window: a stuck button, a jammed enclosure,
+                // or a user leaning on it. Either way it is not a triple-press.
+                log::warn!(
+                    "Button read active for the entire {PRESS_WINDOW_SECS}s window — \
+                            treating as one press (check for a stuck button)"
+                );
+                return 1;
             }
             press_count
         }
 
-        fn set_led(&mut self, on: bool) {
-            if on {
-                let _ = self.led.set_high();
-            } else {
-                let _ = self.led.set_low();
+        fn set_led(&self, on: bool) {
+            if let Ok(mut led) = self.led.try_borrow_mut() {
+                if on {
+                    let _ = led.set_high();
+                } else {
+                    let _ = led.set_low();
+                }
             }
         }
     }
@@ -275,11 +317,12 @@ mod esp_impl {
         fn raw_active(&self) -> bool {
             const ADDR: u8 = 0x3B; // AXS15231B touch I2C address
             const PORT: esp_idf_svc::sys::i2c_port_t = 0; // I2C_NUM_0
-            // Generous (~200ms at the default 100Hz tick); the transactions return in
-            // well under 1ms on success — this only bounds the error/timeout case.
+                                                          // Generous (~200ms at the default 100Hz tick); the transactions return in
+                                                          // well under 1ms on success — this only bounds the error/timeout case.
             const TIMEOUT_TICKS: esp_idf_svc::sys::TickType_t = 20;
-            const READ_CMD: [u8; 11] =
-                [0xb5, 0xab, 0xa5, 0x5a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00];
+            const READ_CMD: [u8; 11] = [
+                0xb5, 0xab, 0xa5, 0x5a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+            ];
 
             let mut data = [0u8; 8];
             let (w, r) = unsafe {
@@ -343,7 +386,7 @@ mod esp_impl {
         }
 
         /// No status LED on the JC3248.
-        fn set_led(&mut self, _on: bool) {}
+        fn set_led(&self, _on: bool) {}
     }
 }
 

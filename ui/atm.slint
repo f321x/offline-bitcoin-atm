@@ -7,7 +7,7 @@
 // happen to be installed on the build machine.
 import "../assets/fonts/InterVariable-Latin.ttf";
 
-export enum AtmScreen { home, amount, qr, orangeclock, setup }
+export enum AtmScreen { home, amount, qr, orangeclock, setup, message }
 
 // One OrangeClock data tile: tracked-caps label above a large value, both
 // centered on a rounded dark card that stretches to fill the row.
@@ -70,6 +70,10 @@ export component AppWindow inherits Window {
     in property <string> oc-block: "";
     in property <string> oc-fees: "";
     in property <string> oc-moscow: "";
+    // Plain-text notice (swallowed coin, failed payout, out of service). Needs
+    // no QR, no icons and no fetched data, so it is drawable when nothing else is.
+    in property <string> msg-title: "";
+    in property <string> msg-body: "";
 
     if screen == AtmScreen.home: VerticalLayout {
         alignment: center;
@@ -143,6 +147,15 @@ export component AppWindow inherits Window {
         Text { text: "Connect to the WiFi network \"" + root.ap-ssid + "\" and open"; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
         Text { text: "http://192.168.71.1"; color: #f7931a; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
         Text { text: "(or http://atm.local) and submit the configuration"; color: #9aa0aa; font-size: 14px; horizontal-alignment: center; }
+    }
+
+    if screen == AtmScreen.message: VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        padding-left: 40px;
+        padding-right: 40px;
+        Text { text: root.msg-title; color: #f7931a; font-size: 30px; font-weight: 800; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: root.msg-body; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
     }
 
     if screen == AtmScreen.orangeclock: VerticalLayout {

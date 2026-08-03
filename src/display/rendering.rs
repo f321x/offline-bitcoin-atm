@@ -14,7 +14,58 @@ use epd_waveshare::prelude::*;
 
 use crate::mempool::{self, DisplayItems, MempoolData, PriceCurrency};
 use crate::orangeclock_icons::{self, IconSize, OrangeClockItem};
-use crate::util::{format_fees, format_thousands};
+use crate::util::{format_fees, format_thousands, wrap_text};
+
+/// Draw a plain-text notice: bold title, then word-wrapped body text.
+///
+/// Extents come from the buffer's own `bounding_box()` rather than literals, so
+/// the layout follows the configured rotation instead of assuming landscape.
+/// Both blocks are wrapped to the real canvas width and truncated at the bottom
+/// edge: `set_pixel` drops out-of-range coordinates and the `DrawTarget` error
+/// is `Infallible`, so an over-long fault message would not fail — it would
+/// render as a blank screen, which is the one outcome a fault screen must never
+/// produce. Text is positioned by baseline (`Baseline::Alphabetic`), hence the
+/// initial `+ font.baseline`.
+pub(super) fn draw_message<D: DrawTarget<Color = Color>>(
+    display: &mut D,
+    title: &str,
+    body: &str,
+    title_font: &MonoFont<'_>,
+    body_font: &MonoFont<'_>,
+) -> Result<(), D::Error> {
+    let bounds = display.bounding_box();
+    let width = bounds.size.width as i32;
+    let height = bounds.size.height as i32;
+
+    let title_style = MonoTextStyle::new(title_font, Color::Black);
+    let body_style = MonoTextStyle::new(body_font, Color::Black);
+
+    let margin = 4i32;
+    let usable = (width - 2 * margin).max(1);
+    let title_cols = (usable / title_font.character_size.width.max(1) as i32).max(1) as usize;
+    let body_cols = (usable / body_font.character_size.width.max(1) as i32).max(1) as usize;
+    let title_step = title_font.character_size.height as i32 + 2;
+    let body_step = body_font.character_size.height as i32 + 1;
+
+    let mut y = margin + title_font.baseline as i32;
+    for line in wrap_text(title, title_cols) {
+        if y > height - margin {
+            return Ok(());
+        }
+        Text::new(&line, Point::new(margin, y), title_style).draw(display)?;
+        y += title_step;
+    }
+
+    y += body_step;
+    for line in wrap_text(body, body_cols) {
+        if y > height - margin {
+            return Ok(());
+        }
+        Text::new(&line, Point::new(margin, y), body_style).draw(display)?;
+        y += body_step;
+    }
+    Ok(())
+}
 
 pub(super) fn draw_qr<D: DrawTarget<Color = Color>>(
     display: &mut D,

@@ -682,6 +682,19 @@ impl AtmDisplay<NoSpi, Delay> for Jc3248Display {
         Ok(())
     }
 
+    fn show_message(
+        &mut self,
+        _spi: &mut NoSpi,
+        _delay: &mut Delay,
+        title: &str,
+        body: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.ui.set_msg_title(title.into());
+        self.ui.set_msg_body(body.into());
+        self.show(AtmScreen::Message);
+        Ok(())
+    }
+
     fn clean(
         &mut self,
         _spi: &mut NoSpi,
