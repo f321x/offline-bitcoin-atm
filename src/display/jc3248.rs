@@ -678,6 +678,15 @@ impl AtmDisplay<NoSpi, Delay> for Jc3248Display {
             }
         }
         self.ui.set_qr_image(slint::Image::from_rgb8(buf));
+
+        // Scale to a whole number of pixels per module inside the 205px budget
+        // the white card leaves. The matrix size follows the payload now, so a
+        // fixed 205px would give fractional module widths for anything other
+        // than the old 41x41.
+        const QR_BUDGET_PX: usize = 205;
+        let scale = (QR_BUDGET_PX / n).max(1);
+        self.ui.set_qr_px((n * scale) as f32);
+
         self.show(AtmScreen::Qr);
         Ok(())
     }

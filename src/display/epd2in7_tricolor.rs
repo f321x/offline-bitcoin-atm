@@ -6,7 +6,7 @@ use embedded_graphics::{
 };
 use epd_waveshare::{epd2in7b::*, prelude::*};
 
-use super::rendering::{draw_message, draw_orangeclock_layout, draw_qr, orangeclock_rows};
+use super::rendering::{draw_message, draw_orangeclock_layout, draw_qr_screen, orangeclock_rows};
 use super::{AtmDisplay, BITCOIN_LOGO_64X64};
 use crate::mempool::{DisplayItems, MempoolData, PriceCurrency};
 use crate::orangeclock_icons::IconSize;
@@ -55,8 +55,12 @@ where
         )
         .draw(&mut display_buffer)?;
 
+        // Anchor the logo to the real canvas: at rotation 0/180 the panel is
+        // 176px wide and the old hardcoded x = 195 put it entirely off-screen,
+        // where set_pixel discards it silently.
         let logo_raw: ImageRaw<Color> = ImageRaw::new(&BITCOIN_LOGO_64X64, 64);
-        Image::new(&logo_raw, Point::new(195, 56)).draw(&mut display_buffer)?;
+        let logo_x = (display_buffer.bounding_box().size.width as i32 - 64 - 5).max(0);
+        Image::new(&logo_raw, Point::new(logo_x, 56)).draw(&mut display_buffer)?;
 
         Text::new("Prepare Lightning enabled Bitcoin\n  wallet before starting!\n  Supported coins: 5 - 50 Cent, 1 - 2 Euro", Point::new(12, 140), small_style)
             .draw(&mut display_buffer)?;
@@ -90,7 +94,8 @@ where
 
         let large_style = MonoTextStyle::new(&FONT_10X20, Color::Black);
 
-        Text::new("Inserted amount:", Point::new(11, 10), large_style).draw(&mut display_buffer)?;
+        // y is the BASELINE: FONT_10X20's ascent is 15.
+        Text::new("Inserted amount:", Point::new(11, 16), large_style).draw(&mut display_buffer)?;
         Text::new(amount_string, Point::new(20, 75), large_style).draw(&mut display_buffer)?;
         Text::new(
             "Press button\n once finished.",
@@ -128,16 +133,14 @@ where
             .map_err(|_| "Failed to clear buffer")?;
 
         let matrix = generate_qrcode(qr_content).map_err(|_| "Failed to generate QR code")?;
-        let qr_size = matrix.len() as i32;
-        let module_size: i32 = 3;
-        let start_x = (264 - qr_size * module_size) / 2;
-        let start_y = (176 - qr_size * module_size) / 2;
-
-        draw_qr(&mut display_buffer, &matrix, start_x, start_y, module_size)?;
-
-        let style = MonoTextStyle::new(&FONT_6X10, Color::Black);
-        Text::new("Scan QR code", Point::new(11, 10), style).draw(&mut display_buffer)?;
-        Text::new("Reset - press button", Point::new(11, 170), style).draw(&mut display_buffer)?;
+        draw_qr_screen(
+            &mut display_buffer,
+            &matrix,
+            "Scan QR code",
+            "Reset - press button",
+            &FONT_6X10,
+            &FONT_6X10,
+        )?;
 
         self.epd
             .update_color_frame(spi, delay, display_buffer.buffer(), &CHROMATIC_BLANK)
@@ -219,15 +222,7 @@ where
             .map_err(|_| "Failed to clear buffer")?;
 
         let rows = orangeclock_rows(data, items, currency);
-        draw_orangeclock_layout(
-            &mut display_buffer,
-            &rows,
-            264,
-            176,
-            IconSize::Large,
-            &FONT_10X20,
-            4,
-        )?;
+        draw_orangeclock_layout(&mut display_buffer, &rows, IconSize::Large, &FONT_10X20, 4)?;
 
         self.epd
             .update_color_frame(spi, delay, display_buffer.buffer(), &CHROMATIC_BLANK)
