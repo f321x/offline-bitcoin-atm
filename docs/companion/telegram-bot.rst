@@ -7,6 +7,12 @@ you a notification when:
 - someone makes a withdrawal from the ATM, or
 - the wallet balance drops below a configured threshold.
 
+The two checks are independent: a poll that sees both a withdrawal and a balance
+below the threshold sends both messages. The withdrawal message also reports the
+remaining balance, so the wallet level is visible between refills. The refill
+warning is rate-limited to one message every ``low_balance_repeat_after`` polls
+rather than repeating on every poll while the wallet is empty.
+
 It lives in the ``telegram_notification_bot/`` directory of the repository. It is
 a standalone Python script (no third-party dependencies) and is **not** part of
 the ESP32 firmware build.

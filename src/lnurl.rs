@@ -99,7 +99,7 @@ mod tests {
 
     fn decode_lnurl_to_url(lnurl: &str) -> String {
         let (_, data) = bech32::decode(lnurl).expect("Valid bech32");
-        let url_bytes: Vec<u8> = data.iter().map(|fe| u8::from(*fe)).collect();
+        let url_bytes: Vec<u8> = data.to_vec();
         String::from_utf8(url_bytes).expect("Valid UTF-8")
     }
 

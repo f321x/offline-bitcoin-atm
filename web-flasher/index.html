@@ -155,10 +155,34 @@ esp-web-install-button button:focus-visible {
     text-decoration: underline;
 }
 </style>
+<!-- Exact version pin, not the floating @10 range: whatever bundle the CDN
+     happens to serve is the code that writes firmware onto a funds-custodying
+     device. NOTE: this still trusts unpkg. An SRI hash on this tag would not
+     close that gap, because the entry module dynamically imports sibling chunks
+     from the same origin; only vendoring the whole esp-web-tools dist/web tree
+     into this repo would. -->
 <script
     type="module"
-    src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"
+    src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"
 ></script>
+<script>
+    // Without this, a blocked or failed CDN fetch leaves the custom element
+    // undefined: no shadow root is attached, so BOTH light-DOM children render
+    // at once — a healthy-looking orange "Install Firmware" button next to a red
+    // "browser not supported" panel — with no click handler and no route to the
+    // manual instructions.
+    window.addEventListener("DOMContentLoaded", function () {
+        var timeout = setTimeout(function () {
+            var el = document.getElementById("flasher-unavailable");
+            if (el) { el.hidden = false; }
+            var btn = document.querySelector("esp-web-install-button");
+            if (btn) { btn.hidden = true; }
+        }, 8000);
+        customElements.whenDefined("esp-web-install-button").then(function () {
+            clearTimeout(timeout);
+        });
+    });
+</script>
 </head>
 <body>
 <div class="container">
@@ -184,6 +208,12 @@ esp-web-install-button button:focus-visible {
                 </span>
             </esp-web-install-button>
         </div>
+
+        <p class="hint" id="flasher-unavailable" hidden>
+            The browser flasher could not be loaded. Flash manually with
+            <code>esptool</code> instead &mdash; see the
+            <a href="docs/firmware/manual-build.html">manual build and flash instructions</a>.
+        </p>
 
         <p class="hint">
             After flashing, the ATM starts a WiFi access point for configuration.

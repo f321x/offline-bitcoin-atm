@@ -596,7 +596,7 @@ fn parse_orangeclock_config(body: &str, stored: Option<&OrangeClockConfig>) -> O
         .and_then(|s| crate::util::normalize_endpoint(&s))
         .unwrap_or_else(|| crate::mempool::DEFAULT_ENDPOINT.to_string());
     let price_currency = parse_form_value(body, "oc_currency")
-        .map(|s| PriceCurrency::from_str(&s))
+        .map(|s| PriceCurrency::from_code(&s))
         .unwrap_or(PriceCurrency::USD);
 
     let display_items = DisplayItems {
