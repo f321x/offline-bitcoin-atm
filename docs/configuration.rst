@@ -24,12 +24,29 @@ create a new ATM connection in the extension by clicking **NEW FOSSA**.
 Copy the FOSSA connection string. The ATM stores its configuration in flash
 memory; on first boot it starts a WiFi access point where you enter that string.
 
-- Connect to the ``LightningATM`` WiFi network.
-- Open `http://atm.local <http://atm.local>`_ in your browser.
+- Connect to the ``LightningATM`` WiFi network. It is WPA2-protected with a
+  per-device password of the form ``atm-xxxxxxxx``, where ``xxxxxxxx`` is the
+  last four bytes of the access point's MAC address (its BSSID, which most WiFi
+  scanners show). The password is also printed on the serial log at boot, and
+  the JC3248W535C touchscreen displays it while the portal is active.
+- Open `http://192.168.71.1 <http://192.168.71.1>`_ in your browser — or
+  `http://atm.local <http://atm.local>`_ if your phone or laptop resolves mDNS
+  (Android in particular often does not).
 - Paste the FOSSA connection string, pick your board and display type, and save.
 
 (The JC3248W535C touchscreen shows these connection instructions on its screen
-while the portal is active.)
+while the portal is active. On the e-paper builds the button LED blinks once
+every two seconds while the portal is open, and the coin acceptor is held shut
+for the whole session.)
+
+.. note::
+
+   The form is pre-filled with whatever is already stored, except for the FOSSA
+   connection string and the WiFi password — those are never sent back to the
+   browser. Leave them blank to keep the stored values.
+
+   A portal opened with the BOOT button on an already-configured device closes
+   itself after 15 minutes and restarts into normal operation.
 
 .. figure:: assets/wallet-config/wallet_settings_02.png
    :width: 90%

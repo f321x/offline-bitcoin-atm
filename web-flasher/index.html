@@ -187,8 +187,12 @@ esp-web-install-button button:focus-visible {
 
         <p class="hint">
             After flashing, the ATM starts a WiFi access point for configuration.
-            Connect to the <strong>LightningATM</strong> network and open
-            <strong>atm.local</strong> in your browser to set up your LNBits connection.
+            Connect to the <strong>LightningATM</strong> network &mdash; it is WPA2-protected
+            with a per-device password <strong>atm-xxxxxxxx</strong>, where
+            <em>xxxxxxxx</em> is the last four bytes of the access point&rsquo;s MAC
+            address (also printed on the serial log at boot) &mdash; then open
+            <strong>192.168.71.1</strong> in your browser, or <strong>atm.local</strong>
+            if your device resolves mDNS.
         </p>
     </div>
 

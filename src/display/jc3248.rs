@@ -305,8 +305,11 @@ impl Jc3248Display {
     /// Called before the blocking `wifi::start_config_portal` so the operator
     /// is not left staring at a black screen while the portal runs.
     pub(crate) fn setup_screen(&mut self) {
-        // The screen shows the AP name the portal actually broadcasts.
+        // The screen shows the AP name and WPA2 password the portal actually
+        // broadcasts — this build has no other way for the operator to learn it.
         self.ui.set_ap_ssid(crate::wifi::AP_SSID.into());
+        self.ui
+            .set_ap_password(crate::wifi::ap_password().as_str().into());
         self.show(AtmScreen::Setup);
     }
 }
