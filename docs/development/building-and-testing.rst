@@ -51,5 +51,11 @@ Linting
 .. code-block:: bash
 
    cargo fmt --all -- --check
-   cargo clippy --all-targets --all-features --workspace -- -D warnings
-   cargo clippy --features jc3248 --target xtensa-esp32s3-espidf -- -D warnings
+   # Clippy, per build configuration. There is no single command that covers all
+   # four: ``--all-targets --all-features`` cannot work, because the binary needs
+   # the ESP toolchain and target while the lib tests need the host one.
+   cargo clippy -- -D warnings
+   cargo clippy --target xtensa-esp32s3-espidf --features jc3248 -- -D warnings
+   cargo clippy --target xtensa-esp32s3-espidf --features screen_test -- -D warnings
+   RUSTUP_TOOLCHAIN=stable cargo clippy --lib --tests --no-default-features \
+       --target x86_64-unknown-linux-gnu -- -D warnings

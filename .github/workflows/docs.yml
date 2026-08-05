@@ -15,8 +15,9 @@ on:
       - "web-flasher/**"
       - "README.md"
       - ".github/workflows/docs.yml"
-  release:
-    types: [published]
+  # NOTE: no `release:` trigger. Releases are published with GITHUB_TOKEN, and
+  # GitHub does not create workflow runs for GITHUB_TOKEN-raised events, so it
+  # could never fire. release.yml dispatches this workflow explicitly instead.
   workflow_dispatch:
 
 permissions:
@@ -55,34 +56,32 @@ jobs:
       - name: Add latest firmware + manifest for the flasher
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Keep these in step with release.yml's `files:` list.
+          ASSET_ESP32: firmware-esp32-*.bin
+          ASSET_ESP32S3: firmware-esp32s3-*.bin
         run: |
-          have_any=false
-          if gh release download --pattern 'firmware-esp32-*.bin' --dir /tmp/fw32 2>/dev/null; then
-            cp /tmp/fw32/firmware-esp32-*.bin _site/firmware-esp32.bin
-            have_any=true
+          set -euo pipefail
+          # Build the manifest from the assets that were ACTUALLY downloaded.
+          # It used to be written unconditionally with both chipFamily entries
+          # even when the download step logged "No release firmware assets yet",
+          # so esp-web-tools resolved a 404 and the Install button dead-ended.
+          builds=""
+          if gh release download --pattern "$ASSET_ESP32" --dir /tmp/fw32; then
+            cp /tmp/fw32/$ASSET_ESP32 _site/firmware-esp32.bin
+            builds='{"chipFamily":"ESP32","parts":[{"path":"firmware-esp32.bin","offset":0}]}'
           fi
-          if gh release download --pattern 'firmware-esp32s3-*.bin' --dir /tmp/fws3 2>/dev/null; then
-            cp /tmp/fws3/firmware-esp32s3-*.bin _site/firmware-esp32s3.bin
-            have_any=true
+          if gh release download --pattern "$ASSET_ESP32S3" --dir /tmp/fws3; then
+            cp /tmp/fws3/$ASSET_ESP32S3 _site/firmware-esp32s3.bin
+            [ -n "$builds" ] && builds="$builds,"
+            builds="$builds"'{"chipFamily":"ESP32-S3","parts":[{"path":"firmware-esp32s3.bin","offset":0}]}'
           fi
-          if [ "$have_any" = false ]; then
-            echo "No release firmware assets yet — flasher will publish without firmware."
+          if [ -z "$builds" ]; then
+            echo "::error::No firmware assets found in the latest release for patterns" \
+                 "$ASSET_ESP32 / $ASSET_ESP32S3 — refusing to publish a flasher with a dead Install button."
+            exit 1
           fi
-          cat > _site/manifest.json <<'EOF'
-          {
-            "name": "Offline Bitcoin ATM",
-            "builds": [
-              {
-                "chipFamily": "ESP32",
-                "parts": [ { "path": "firmware-esp32.bin", "offset": 0 } ]
-              },
-              {
-                "chipFamily": "ESP32-S3",
-                "parts": [ { "path": "firmware-esp32s3.bin", "offset": 0 } ]
-              }
-            ]
-          }
-          EOF
+          printf '{"name":"Offline Bitcoin ATM","builds":[%s]}\n' "$builds" > _site/manifest.json
+          cat _site/manifest.json
 
       - uses: actions/configure-pages@v5
 

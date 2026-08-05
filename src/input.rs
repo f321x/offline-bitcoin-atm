@@ -2,6 +2,11 @@
 //! touch (JC3248). The `EdgeDebouncer` here is platform-independent and unit-tested
 //! on the host; the device-specific `UserInput` implementations live in `esp_impl`.
 
+/// Distinct presses inside the press window that trigger the operator-only
+/// e-paper screen-clean gesture. Lives here (not in `main`) because
+/// `count_rapid_activations` returns as soon as the threshold is reached.
+pub const CLEAN_PRESS_THRESHOLD: u32 = 3;
+
 /// Debounced rising-edge detector for a touch/press signal.
 ///
 /// `update` is fed the raw "active now" reading plus a monotonic millisecond
@@ -31,6 +36,18 @@ impl EdgeDebouncer {
             active: false,
             last_release_ms: 0,
         }
+    }
+
+    /// Treat the control as "already actuated and accounted for".
+    ///
+    /// Used when a state transition has just consumed a press: the next edge
+    /// then requires a genuine release followed by a fresh press that clears the
+    /// debounce window, so a finger still resting on the glass — or a single
+    /// dropped read while it is — cannot immediately cancel the screen that was
+    /// only just drawn.
+    pub fn suppress_until_release(&mut self, now_ms: u64) {
+        self.active = true;
+        self.last_release_ms = now_ms;
     }
 
     pub fn update(&mut self, raw_active: bool, now_ms: u64) -> bool {
@@ -76,98 +93,36 @@ pub fn parse_touch_point(frame: &[u8; 8]) -> Option<(u16, u16)> {
     Some((x, y))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn first_press_is_an_edge() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-    }
-
-    #[test]
-    fn held_press_is_edge_only_once() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-        assert!(!d.update(true, 110));
-        assert!(!d.update(true, 200));
-    }
-
-    #[test]
-    fn release_then_press_after_debounce_is_new_edge() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-        assert!(!d.update(false, 120)); // release
-        assert!(d.update(true, 200)); // 80ms after release >= 50ms
-    }
-
-    #[test]
-    fn bounce_within_debounce_window_is_ignored() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(d.update(true, 100));
-        assert!(!d.update(false, 110)); // release at 110
-        assert!(!d.update(true, 140)); // 30ms after release < 50ms -> ignored
-    }
-
-    #[test]
-    fn release_alone_never_edges() {
-        let mut d = EdgeDebouncer::new(50);
-        assert!(!d.update(false, 100));
-        assert!(!d.update(false, 200));
-    }
-
-    // --- parse_touch_point (AXS15231B report interpretation) ---
-
-    #[test]
-    fn frozen_wedged_frame_is_not_a_touch() {
-        // The exact frame a wedged touch MCU emits on the JC3248W535C
-        // (observed on hardware): decodes as count=2, x=y=514 — plausible
-        // enough that the vendor driver's count-only acceptance would report
-        // a permanently held touch. The non-zero status byte must reject it.
-        assert_eq!(parse_touch_point(&[0x02; 8]), None);
-    }
-
-    #[test]
-    fn idle_frames_are_not_touches() {
-        // status 0 but zero points (plain idle poll)
-        assert_eq!(parse_touch_point(&[0u8; 8]), None);
-        // non-zero status (gesture report) even with a non-zero count
-        assert_eq!(
-            parse_touch_point(&[0x01, 0x01, 0x00, 0x40, 0x00, 0x40, 0, 0]),
-            None
-        );
-    }
-
-    #[test]
-    fn valid_point_frame_extracts_masked_12bit_coords() {
-        // status 0, one point, x = 0x12C = 300, y = 0x1E0 = 480. The high
-        // nibble of the coordinate high bytes carries event flags (0xF here)
-        // and must not leak into the coordinates.
-        let frame = [0x00, 0x01, 0xF1, 0x2C, 0xF1, 0xE0, 0x00, 0x00];
-        assert_eq!(parse_touch_point(&frame), Some((300, 480)));
-    }
-}
-
 /// Abstraction over the ATM's single confirm/cancel control plus its status LED.
 ///
-/// `is_active` reports "the user is actuating the control now". For the physical
-/// button this is the live pin level (matching the original behavior); for touch
-/// it is a debounced rising edge (true once per tap) so repeated polling doesn't
-/// re-trigger state transitions. `count_rapid_activations` powers the e-paper
+/// `is_active` reports "the user actuated the control", exactly once per
+/// distinct actuation, and consumes it. The physical button latches a debounced
+/// falling edge in an ISR (so a tap during a multi-second e-paper refresh is not
+/// lost, and a held button does not read as a second press); touch uses a
+/// debounced rising edge. `count_rapid_activations` powers the e-paper
 /// screen-clean gesture; touch returns 1 (gesture intentionally disabled — a TFT
 /// has no ghosting to clear). `set_led` drives the button LED where present.
+///
+/// `set_led` takes `&self` (interior mutability) so the LED can be driven from
+/// inside a blocking `CoinDetector::wait_for_event`, which already holds an
+/// immutable borrow for the button poll. That is what keeps the lit button and
+/// the physically open coin slot in agreement.
 pub trait UserInput {
     fn is_active(&self) -> bool;
     fn count_rapid_activations(&self) -> u32;
-    fn set_led(&mut self, on: bool);
+    fn set_led(&self, on: bool);
+    /// Discard any actuation that is already pending, so a press consumed by the
+    /// transition into a screen cannot immediately act on that screen too.
+    fn clear_activation(&self);
 }
 
 #[cfg(feature = "esp")]
 mod esp_impl {
     use super::UserInput;
     #[cfg(not(feature = "jc3248"))]
-    use esp_idf_hal::gpio::{Input, Output, PinDriver};
+    use esp_idf_hal::gpio::{Input, InterruptType, Output, PinDriver};
+    #[cfg(not(feature = "jc3248"))]
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     #[cfg(not(feature = "jc3248"))]
     use std::thread;
     #[cfg(not(feature = "jc3248"))]
@@ -176,53 +131,129 @@ mod esp_impl {
     // ButtonInput (and its press-window timing) is only used by the e-paper boards;
     // the jc3248 build uses TouchInput instead, so gate it out there.
     #[cfg(not(feature = "jc3248"))]
+    use super::CLEAN_PRESS_THRESHOLD;
+    #[cfg(not(feature = "jc3248"))]
     const PRESS_WINDOW_SECS: u64 = 4;
     #[cfg(not(feature = "jc3248"))]
-    const PRESS_DEBOUNCE_MS: u64 = 500;
-    #[cfg(not(feature = "jc3248"))]
     const PRESS_POLL_MS: u64 = 50;
+
+    /// Latched by the button ISR, consumed by `is_active`.
+    #[cfg(not(feature = "jc3248"))]
+    static BUTTON_PRESSED: AtomicBool = AtomicBool::new(false);
+    /// ISR-private debounce reference (ms; wraps every ~49 days).
+    #[cfg(not(feature = "jc3248"))]
+    static LAST_BUTTON_MS: AtomicU32 = AtomicU32::new(0);
+    #[cfg(not(feature = "jc3248"))]
+    const BUTTON_DEBOUNCE_MS: u32 = 50;
 
     /// Physical push-button + LED input used by the e-paper boards.
     #[cfg(not(feature = "jc3248"))]
     pub struct ButtonInput {
         button: PinDriver<'static, Input>,
-        led: PinDriver<'static, Output>,
+        // RefCell so `UserInput::set_led` can take `&self` — see the trait docs.
+        led: std::cell::RefCell<PinDriver<'static, Output>>,
     }
 
     #[cfg(not(feature = "jc3248"))]
     impl ButtonInput {
-        pub fn new(button: PinDriver<'static, Input>, led: PinDriver<'static, Output>) -> Self {
-            Self { button, led }
+        /// Latch presses in an ISR rather than sampling the pin level.
+        ///
+        /// The level read had two failure modes. A tap that started and ended
+        /// during a blocking e-paper refresh — and `show_inserted_amount` runs
+        /// after every single coin — never happened as far as the firmware was
+        /// concerned, so the customer pressed "done", saw nothing change, and
+        /// walked away from a machine that had their money. And a press *held*
+        /// through the refresh was counted twice: once to finish the deposit and
+        /// again by the very next read, which cancelled the withdraw QR
+        /// milliseconds after it appeared and zeroed the credit.
+        ///
+        /// A latched falling edge fixes both: it survives a blocking redraw, and
+        /// holding the button produces no further edge.
+        pub fn new(mut button: PinDriver<'static, Input>, led: PinDriver<'static, Output>) -> Self {
+            let pin_num = button.pin() as i32;
+            button.set_interrupt_type(InterruptType::NegEdge).unwrap();
+            // SAFETY: same contract as the coin ISR — the closure is Send, lives
+            // as long as the PinDriver owned by Self, touches only atomics, and
+            // calls ISR-safe esp_timer_get_time()/gpio_intr_enable().
+            unsafe {
+                button
+                    .subscribe(move || {
+                        let now = (esp_idf_svc::sys::esp_timer_get_time() / 1000) as u32;
+                        let prev = LAST_BUTTON_MS.load(Ordering::Relaxed);
+                        if now.wrapping_sub(prev) >= BUTTON_DEBOUNCE_MS {
+                            LAST_BUTTON_MS.store(now, Ordering::Relaxed);
+                            BUTTON_PRESSED.store(true, Ordering::Relaxed);
+                        }
+                        esp_idf_svc::sys::gpio_intr_enable(pin_num);
+                    })
+                    .unwrap();
+            }
+            button.enable_interrupt().unwrap();
+
+            Self {
+                button,
+                led: std::cell::RefCell::new(led),
+            }
         }
     }
 
     #[cfg(not(feature = "jc3248"))]
     impl UserInput for ButtonInput {
         fn is_active(&self) -> bool {
-            self.button.is_low()
+            BUTTON_PRESSED.swap(false, Ordering::Relaxed)
         }
 
-        /// Count rapid presses within a time window (screen-clean trigger).
-        /// Mirrors the original `count_rapid_presses` exactly.
+        /// Count distinct presses within a time window (screen-clean trigger).
+        ///
+        /// Counts latched EDGES, not LOW samples: the previous version
+        /// incremented on every poll the pin read LOW, so a hold of about a
+        /// second already reached the 3-press threshold and a continuous hold
+        /// scored ~8 — handing an impatient customer the operator-only clean
+        /// gesture and ~40s of a blank, dead-looking machine. Deciding early also
+        /// keeps the acceptor closed for a fraction of the time.
         fn count_rapid_activations(&self) -> u32 {
+            // The caller only gets here because a press was consumed, so the
+            // window opens with one already counted.
             let mut press_count = 1u32;
+            let mut ever_released = false;
             let press_start = Instant::now();
-            thread::sleep(Duration::from_millis(PRESS_DEBOUNCE_MS));
             while press_start.elapsed() < Duration::from_secs(PRESS_WINDOW_SECS) {
-                if self.button.is_low() {
+                if self.is_active() {
                     press_count += 1;
-                    thread::sleep(Duration::from_millis(PRESS_DEBOUNCE_MS));
+                    // Enough evidence — stop holding the machine hostage for the
+                    // rest of the window.
+                    if press_count >= CLEAN_PRESS_THRESHOLD {
+                        return press_count;
+                    }
+                }
+                if self.button.is_high() {
+                    ever_released = true;
                 }
                 thread::sleep(Duration::from_millis(PRESS_POLL_MS));
+            }
+            if !ever_released {
+                // Held for the whole window: a stuck button, a jammed enclosure,
+                // or someone leaning on it. Either way it is not a triple-press.
+                log::warn!(
+                    "Button read active for the entire {PRESS_WINDOW_SECS}s window — \
+                     treating as one press (check for a stuck button)"
+                );
+                return 1;
             }
             press_count
         }
 
-        fn set_led(&mut self, on: bool) {
-            if on {
-                let _ = self.led.set_high();
-            } else {
-                let _ = self.led.set_low();
+        fn clear_activation(&self) {
+            BUTTON_PRESSED.store(false, Ordering::Relaxed);
+        }
+
+        fn set_led(&self, on: bool) {
+            if let Ok(mut led) = self.led.try_borrow_mut() {
+                if on {
+                    let _ = led.set_high();
+                } else {
+                    let _ = led.set_low();
+                }
             }
         }
     }
@@ -252,7 +283,12 @@ mod esp_impl {
     #[cfg(feature = "jc3248")]
     impl TouchInput {
         /// Debounce window for taps (ms).
-        const TOUCH_DEBOUNCE_MS: u64 = 60;
+        ///
+        /// Must exceed the slowest interval at which `is_active` is polled
+        /// (100ms in the withdraw-QR loop). At the old 60ms a single dropped
+        /// read between two 100ms polls looked like a release followed by a
+        /// fresh press, which cancelled the QR and zeroed the credit.
+        const TOUCH_DEBOUNCE_MS: u64 = 200;
 
         pub fn new(touch: esp_idf_svc::sys::esp_lcd_touch_handle_t) -> Self {
             Self {
@@ -275,11 +311,12 @@ mod esp_impl {
         fn raw_active(&self) -> bool {
             const ADDR: u8 = 0x3B; // AXS15231B touch I2C address
             const PORT: esp_idf_svc::sys::i2c_port_t = 0; // I2C_NUM_0
-            // Generous (~200ms at the default 100Hz tick); the transactions return in
-            // well under 1ms on success — this only bounds the error/timeout case.
+                                                          // Generous (~200ms at the default 100Hz tick); the transactions return in
+                                                          // well under 1ms on success — this only bounds the error/timeout case.
             const TIMEOUT_TICKS: esp_idf_svc::sys::TickType_t = 20;
-            const READ_CMD: [u8; 11] =
-                [0xb5, 0xab, 0xa5, 0x5a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00];
+            const READ_CMD: [u8; 11] = [
+                0xb5, 0xab, 0xa5, 0x5a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+            ];
 
             let mut data = [0u8; 8];
             let (w, r) = unsafe {
@@ -342,8 +379,14 @@ mod esp_impl {
             1
         }
 
+        fn clear_activation(&self) {
+            self.debouncer
+                .borrow_mut()
+                .suppress_until_release(Self::now_ms());
+        }
+
         /// No status LED on the JC3248.
-        fn set_led(&mut self, _on: bool) {}
+        fn set_led(&self, _on: bool) {}
     }
 }
 
@@ -352,3 +395,94 @@ pub use esp_impl::ButtonInput;
 
 #[cfg(feature = "jc3248")]
 pub use esp_impl::TouchInput;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_press_is_an_edge() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+    }
+
+    #[test]
+    fn held_press_is_edge_only_once() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+        assert!(!d.update(true, 110));
+        assert!(!d.update(true, 200));
+    }
+
+    #[test]
+    fn release_then_press_after_debounce_is_new_edge() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+        assert!(!d.update(false, 120)); // release
+        assert!(d.update(true, 200)); // 80ms after release >= 50ms
+    }
+
+    #[test]
+    fn bounce_within_debounce_window_is_ignored() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(d.update(true, 100));
+        assert!(!d.update(false, 110)); // release at 110
+        assert!(!d.update(true, 140)); // 30ms after release < 50ms -> ignored
+    }
+
+    #[test]
+    fn release_alone_never_edges() {
+        let mut d = EdgeDebouncer::new(50);
+        assert!(!d.update(false, 100));
+        assert!(!d.update(false, 200));
+    }
+
+    #[test]
+    fn suppressed_press_needs_a_real_release_first() {
+        // The tap that confirmed the deposit must not also cancel the withdraw
+        // QR it produced. After suppression a still-held finger yields nothing,
+        // and a lone dropped read inside the debounce window yields nothing
+        // either — only a genuine release plus a fresh press counts.
+        let mut d = EdgeDebouncer::new(200);
+        d.suppress_until_release(1000);
+        assert!(!d.update(true, 1050), "held finger must not re-trigger");
+        assert!(!d.update(false, 1100), "release is never an edge");
+        assert!(
+            !d.update(true, 1150),
+            "re-press inside the debounce window must be ignored"
+        );
+        assert!(!d.update(false, 1200));
+        assert!(d.update(true, 1450), "a real later press must be accepted");
+    }
+
+    // --- parse_touch_point (AXS15231B report interpretation) ---
+
+    #[test]
+    fn frozen_wedged_frame_is_not_a_touch() {
+        // The exact frame a wedged touch MCU emits on the JC3248W535C
+        // (observed on hardware): decodes as count=2, x=y=514 — plausible
+        // enough that the vendor driver's count-only acceptance would report
+        // a permanently held touch. The non-zero status byte must reject it.
+        assert_eq!(parse_touch_point(&[0x02; 8]), None);
+    }
+
+    #[test]
+    fn idle_frames_are_not_touches() {
+        // status 0 but zero points (plain idle poll)
+        assert_eq!(parse_touch_point(&[0u8; 8]), None);
+        // non-zero status (gesture report) even with a non-zero count
+        assert_eq!(
+            parse_touch_point(&[0x01, 0x01, 0x00, 0x40, 0x00, 0x40, 0, 0]),
+            None
+        );
+    }
+
+    #[test]
+    fn valid_point_frame_extracts_masked_12bit_coords() {
+        // status 0, one point, x = 0x12C = 300, y = 0x1E0 = 480. The high
+        // nibble of the coordinate high bytes carries event flags (0xF here)
+        // and must not leak into the coordinates.
+        let frame = [0x00, 0x01, 0xF1, 0x2C, 0xF1, 0xE0, 0x00, 0x00];
+        assert_eq!(parse_touch_point(&frame), Some((300, 480)));
+    }
+}

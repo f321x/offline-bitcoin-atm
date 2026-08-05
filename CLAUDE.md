@@ -17,6 +17,10 @@ cargo build
 # Build release
 cargo build --release
 
+# ESP32-S3 touchscreen build (the `jc3248` feature requires the S3 target;
+# build.rs rejects any other)
+cargo build --target xtensa-esp32s3-espidf --features jc3248
+
 # Flash and monitor (requires ESP32 connected via USB)
 cargo run                          # uses espflash via .cargo/config.toml runner
 cargo espflash flash --monitor     # alternative
@@ -26,7 +30,15 @@ cargo test --lib --no-default-features --target x86_64-unknown-linux-gnu
 
 # Lint
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features --workspace -- -D warnings
+
+# Clippy, per build configuration. There is no single command that covers all
+# four: `--all-targets --all-features` cannot work, because the binary needs the
+# ESP toolchain and target while the lib tests need the host one.
+cargo clippy -- -D warnings                                                    # ESP32 e-paper (default target)
+cargo clippy --target xtensa-esp32s3-espidf --features jc3248 -- -D warnings   # ESP32-S3 touchscreen
+cargo clippy --target xtensa-esp32s3-espidf --features screen_test -- -D warnings
+RUSTUP_TOOLCHAIN=stable cargo clippy --lib --tests --no-default-features \
+    --target x86_64-unknown-linux-gnu -- -D warnings                           # host lib + unit tests
 ```
 
 ## Toolchain Setup
@@ -44,8 +56,8 @@ The Rust toolchain is pinned to `channel = "esp"` in `rust-toolchain.toml`. Targ
 
 The firmware is a state machine loop in `main.rs` with a dual-core design:
 
-- **Core 1 (main):** Runs the ATM state machine — `Idle → CountingCoins → WithdrawReady`
-- **Core 0 (background):** Runs the OrangeClock mempool data fetcher when enabled, spawned via FreeRTOS `xTaskCreatePinnedToCore`
+- **Core 1 (main):** Runs the ATM state machine — `Idle → CountingCoins → WithdrawReady`. The ESP-IDF main task is pinned there by `CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1` in `sdkconfig.defaults`; without that setting it defaults to Core 0 and shares a core with the WiFi task.
+- **Core 0 (background):** Runs the WiFi/lwIP stack and the OrangeClock mempool data fetcher when enabled, spawned via FreeRTOS `xTaskCreatePinnedToCore`
 
 ### Modules
 

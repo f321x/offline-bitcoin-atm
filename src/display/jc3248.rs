@@ -305,8 +305,11 @@ impl Jc3248Display {
     /// Called before the blocking `wifi::start_config_portal` so the operator
     /// is not left staring at a black screen while the portal runs.
     pub(crate) fn setup_screen(&mut self) {
-        // The screen shows the AP name the portal actually broadcasts.
+        // The screen shows the AP name and WPA2 password the portal actually
+        // broadcasts — this build has no other way for the operator to learn it.
         self.ui.set_ap_ssid(crate::wifi::AP_SSID.into());
+        self.ui
+            .set_ap_password(crate::wifi::ap_password().as_str().into());
         self.show(AtmScreen::Setup);
     }
 }
@@ -678,7 +681,29 @@ impl AtmDisplay<NoSpi, Delay> for Jc3248Display {
             }
         }
         self.ui.set_qr_image(slint::Image::from_rgb8(buf));
+
+        // Scale to a whole number of pixels per module inside the 205px budget
+        // the white card leaves. The matrix size follows the payload now, so a
+        // fixed 205px would give fractional module widths for anything other
+        // than the old 41x41.
+        const QR_BUDGET_PX: usize = 205;
+        let scale = (QR_BUDGET_PX / n).max(1);
+        self.ui.set_qr_px((n * scale) as f32);
+
         self.show(AtmScreen::Qr);
+        Ok(())
+    }
+
+    fn show_message(
+        &mut self,
+        _spi: &mut NoSpi,
+        _delay: &mut Delay,
+        title: &str,
+        body: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.ui.set_msg_title(title.into());
+        self.ui.set_msg_body(body.into());
+        self.show(AtmScreen::Message);
         Ok(())
     }
 
@@ -736,6 +761,21 @@ impl AtmDisplay<NoSpi, Delay> for Jc3248Display {
         } else {
             String::new()
         };
+
+        // Nothing renderable: the panel only has widgets for price, block, fees
+        // and Moscow Time, so an operator who enabled only halving/difficulty/
+        // mempool would otherwise stare at a Bitcoin logo above three empty
+        // cards. Show the ATM home screen instead of a broken-looking clock.
+        if oc_price.is_empty() && oc_block.is_empty() && oc_fees.is_empty() && oc_moscow.is_empty()
+        {
+            log::warn!(
+                "OrangeClock: none of the configured items can be shown on this panel \
+                 (halving countdown, difficulty adjustment and mempool size have no \
+                 touchscreen widget); showing the home screen"
+            );
+            self.show(AtmScreen::Home);
+            return Ok(());
+        }
 
         self.ui.set_oc_price(oc_price.as_str().into());
         self.ui.set_oc_block(oc_block.as_str().into());

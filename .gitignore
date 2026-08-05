@@ -6,3 +6,7 @@
 .claude
 /.superpowers
 /telegram_notification_bot/atmbot_rust/target
+
+# Python bytecode from the companion bot
+__pycache__/
+*.pyc

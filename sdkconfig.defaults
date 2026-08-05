@@ -11,3 +11,11 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=32000
 
 # TLS certificate bundle enabled by default (needed for OrangeClock HTTPS API calls)
 # See https://github.com/espressif/esp-idf/issues/7631
+
+# Run the ATM state machine on Core 1. The ESP-IDF default pins the main task to
+# Core 0, which is also where the WiFi (priority 23) and lwIP tasks live and
+# where mempool.rs pins the OrangeClock fetcher — so the money-handling loop was
+# preempted by CPU-bound TLS bursts every 5 minutes, adding jitter to the 10 ms
+# coin poll and delaying the first-pulse acceptor inhibit. Core 1 ran no
+# application code at all. Documented in CLAUDE.md and docs/development/.
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y

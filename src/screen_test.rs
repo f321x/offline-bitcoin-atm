@@ -20,7 +20,7 @@ use crate::mempool::{DisplayItems, MempoolData, PriceCurrency};
 /// Render each ATM screen in turn, advancing on every touch tap. Never returns.
 pub fn run<SPI, DELAY>(
     display: &mut dyn AtmDisplay<SPI, DELAY>,
-    input: &mut dyn UserInput,
+    input: &dyn UserInput,
     spi: &mut SPI,
     delay: &mut DELAY,
     currency: &str,
@@ -30,7 +30,7 @@ where
     DELAY: embedded_hal::delay::DelayNs,
 {
     let amount = format!("{:.2} {}", 2.50, currency); // e.g. "2.50 EUR"
-    // Uppercase + digits only so the QR encoder uses alphanumeric mode (fits version 6).
+                                                      // Uppercase + digits only so the QR encoder uses alphanumeric mode (fits version 6).
     let mock_lnurl =
         "LNURL1DP68GURN8GHJ7MRWW4EXCTNXD9SHG6NPVCHXXMMD9AKXUATJDSKHW6T5DPJ8YCTSV9UXGET99E";
 
