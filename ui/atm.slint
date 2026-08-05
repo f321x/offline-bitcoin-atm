@@ -74,10 +74,11 @@ export component AppWindow inherits Window {
     in property <string> ap-password: "";
     in property <string> amount-text: "";
     in property <image> qr-image;
-    // Rendered QR side in pixels, set from Rust as modules * whole-pixel scale.
-    // The matrix is no longer a fixed 41x41 (the QR version follows the payload
-    // length), and a non-integer scale turns `image-rendering: pixelated` into
-    // uneven module widths, which is exactly what makes a code hard to scan.
+    // Rendered QR side in pixels. Rust sets this to the EXACT pixel size of
+    // `qr-image`, which it pre-scales to modules * whole-pixel scale. The two
+    // must stay equal: if this is ever larger, the software renderer upscales
+    // the image with a truncated 1/256 fixed-point step, drifts across the
+    // width and clips the right-hand module columns off the code.
     in property <length> qr-px: 205px;
     in property <string> oc-price: "";
     in property <string> oc-block: "";
