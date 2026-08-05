@@ -128,6 +128,60 @@ pub fn generate_qrcode(data: &str) -> Result<Vec<Vec<bool>>, qrcode::types::QrEr
     Ok(matrix)
 }
 
+/// Largest whole number of pixels per QR module that fits `budget_px`.
+///
+/// Always at least 1: a matrix bigger than the budget still has to render
+/// (overflowing its box) rather than collapsing to a zero-sized image.
+// Used by the jc3248 Slint renderer and the host tests below; the e-paper build
+// sizes its own modules in `rendering::draw_qr_fitted`, hence the allow. Do NOT
+// cfg-gate this to the jc3248 build — the host tests compile with
+// --no-default-features.
+#[allow(dead_code)]
+pub fn qr_module_scale(modules: usize, budget_px: usize) -> usize {
+    if modules == 0 {
+        return 1;
+    }
+    (budget_px / modules).max(1)
+}
+
+/// Expand a QR matrix into an 8-bit grayscale buffer at exactly `scale` pixels
+/// per module, returning `(side, pixels)` with `side == matrix.len() * scale`.
+/// Dark modules become 0, light modules 255.
+///
+/// Callers must draw the result at its natural size, 1:1. Handing a renderer the
+/// raw NxN matrix and asking it to upscale is what broke the JC3248 QR screen:
+/// Slint's software renderer derives its source-stepping increment with
+/// `Fixed::<i32,8>::from_fraction(source_w, dst_w)`, which is `(source_w << 8) /
+/// dst_w` — an integer division, so the step is *truncated* to 1/256. The
+/// sampling position then lags a little more with every destination pixel, and
+/// the accumulated deficit eats the right-hand (and bottom) module columns: at
+/// 33 modules drawn into 198 px the last column lost 3 of its 6 px and 38
+/// modules decoded wrong. The error exists for any scale whose reciprocal is not
+/// an exact multiple of 1/256 — including exact integer ratios like 29 -> 203 —
+/// so pre-scaling here, rather than picking "nicer" numbers, is the fix.
+///
+/// The e-paper build needs none of this: `rendering::draw_qr` emits one filled
+/// rectangle per module at integer coordinates, so nothing ever resamples it.
+// Same rule as `qr_module_scale`: allow, do not cfg-gate (host tests build with
+// --no-default-features).
+#[allow(dead_code)]
+pub fn qr_scaled_gray8(matrix: &[Vec<bool>], scale: usize) -> (usize, Vec<u8>) {
+    let side = matrix.len() * scale;
+    let mut pixels = vec![255u8; side * side];
+    for (my, row) in matrix.iter().enumerate() {
+        for (mx, &dark) in row.iter().enumerate() {
+            if !dark {
+                continue; // buffer starts white
+            }
+            for dy in 0..scale {
+                let start = (my * scale + dy) * side + mx * scale;
+                pixels[start..start + scale].fill(0);
+            }
+        }
+    }
+    (side, pixels)
+}
+
 /// Format an integer with `,` thousands separators (e.g. `1234567` → `"1,234,567"`).
 /// Shared by the e-paper OrangeClock rows and the JC3248 Slint tiles.
 pub fn format_thousands(n: u64) -> String {
@@ -325,6 +379,71 @@ mod tests {
         let m1 = generate_qrcode("LNURL1AAA").unwrap();
         let m2 = generate_qrcode("LNURL1BBB").unwrap();
         assert_ne!(m1, m2);
+    }
+
+    // --- QR pre-scaling tests ---
+
+    #[test]
+    fn test_qr_module_scale_picks_largest_whole_multiple() {
+        // 41 * 5 == 205 exactly; 33 only fits 6 (33 * 6 == 198, 33 * 7 == 231 > 205).
+        assert_eq!(qr_module_scale(41, 205), 5);
+        assert_eq!(qr_module_scale(33, 205), 6);
+        assert_eq!(qr_module_scale(29, 205), 7);
+    }
+
+    #[test]
+    fn test_qr_module_scale_never_zero() {
+        // A matrix larger than the budget must still render (1 px per module)
+        // rather than collapsing to a zero-sized image.
+        assert_eq!(qr_module_scale(177, 100), 1);
+        assert_eq!(qr_module_scale(1, 0), 1);
+    }
+
+    #[test]
+    fn test_qr_scaled_gray8_side_is_exact_multiple() {
+        let matrix = generate_qrcode("LNURL1TEST").unwrap();
+        let (side, pixels) = qr_scaled_gray8(&matrix, 6);
+        assert_eq!(side, matrix.len() * 6);
+        assert_eq!(pixels.len(), side * side);
+    }
+
+    #[test]
+    fn test_qr_scaled_gray8_expands_every_module_to_a_full_block() {
+        // The regression test for the truncated-QR bug: handing Slint a raw
+        // NxN image and asking it to upscale made its fixed-point sampler
+        // (`Fixed<i32,8>::from_fraction` truncates) drift across the width, so
+        // the right-hand module columns were squeezed out and the code was cut
+        // off. Pre-scaling here must give every module — including the last
+        // column and row — a full, uniform `scale` x `scale` block.
+        for scale in [1, 3, 6, 7] {
+            let matrix = generate_qrcode("LNURL1TESTPAYLOAD").unwrap();
+            let (side, pixels) = qr_scaled_gray8(&matrix, scale);
+            for (my, row) in matrix.iter().enumerate() {
+                for (mx, &dark) in row.iter().enumerate() {
+                    let want = if dark { 0u8 } else { 255u8 };
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let x = mx * scale + dx;
+                            let y = my * scale + dy;
+                            assert_eq!(
+                                pixels[y * side + x],
+                                want,
+                                "module ({mx},{my}) pixel (+{dx},+{dy}) at scale {scale}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_qr_scaled_gray8_preserves_module_polarity() {
+        let matrix = generate_qrcode("LNURL1TEST").unwrap();
+        let (side, pixels) = qr_scaled_gray8(&matrix, 4);
+        // (0,0) is the dark finder corner, (0,7) is the light separator.
+        assert_eq!(pixels[0], 0, "dark module must render black");
+        assert_eq!(pixels[7 * 4 * side], 255, "light module must render white");
     }
 
     // --- LNBitsConnection parsing tests ---

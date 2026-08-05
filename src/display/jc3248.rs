@@ -24,7 +24,9 @@ use esp_idf_hal::delay::Delay;
 
 use crate::display::{AtmDisplay, NoSpi};
 use crate::mempool::{self, DisplayItems, MempoolData, PriceCurrency};
-use crate::util::{format_fees, format_thousands, generate_qrcode};
+use crate::util::{
+    format_fees, format_thousands, generate_qrcode, qr_module_scale, qr_scaled_gray8,
+};
 
 slint::include_modules!(); // generated AppWindow + AtmScreen
 
@@ -670,25 +672,25 @@ impl AtmDisplay<NoSpi, Delay> for Jc3248Display {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let matrix =
             generate_qrcode(qr_content).map_err(|e| format!("Failed to generate QR code: {e}"))?;
-        let n = matrix.len();
-        let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(n as u32, n as u32);
-        let pixels = buf.make_mut_slice();
-        for (y, row) in matrix.iter().enumerate() {
-            for (x, &dark) in row.iter().enumerate() {
-                // true = dark module -> black; false = light -> white.
-                let v = if dark { 0 } else { 255 };
-                pixels[y * n + x] = Rgb8Pixel { r: v, g: v, b: v };
-            }
+
+        // Expand the matrix to its final on-screen size HERE, then draw it 1:1.
+        // Slint's software renderer must never be asked to upscale the code: it
+        // steps through the source with a 1/256 fixed-point increment that is
+        // truncated, not rounded, so the sampling position lags further with
+        // every pixel and the right-hand module columns get eaten. See
+        // `util::qr_scaled_gray8` for the full mechanism and measurements.
+        const QR_BUDGET_PX: usize = 205;
+        let scale = qr_module_scale(matrix.len(), QR_BUDGET_PX);
+        let (side, gray) = qr_scaled_gray8(&matrix, scale);
+
+        let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(side as u32, side as u32);
+        for (px, &v) in buf.make_mut_slice().iter_mut().zip(gray.iter()) {
+            *px = Rgb8Pixel { r: v, g: v, b: v };
         }
         self.ui.set_qr_image(slint::Image::from_rgb8(buf));
-
-        // Scale to a whole number of pixels per module inside the 205px budget
-        // the white card leaves. The matrix size follows the payload now, so a
-        // fixed 205px would give fractional module widths for anything other
-        // than the old 41x41.
-        const QR_BUDGET_PX: usize = 205;
-        let scale = (QR_BUDGET_PX / n).max(1);
-        self.ui.set_qr_px((n * scale) as f32);
+        // Must equal the image's pixel size exactly — any mismatch puts Slint's
+        // scaler back in the path and brings the truncation back with it.
+        self.ui.set_qr_px(side as f32);
 
         self.show(AtmScreen::Qr);
         Ok(())
