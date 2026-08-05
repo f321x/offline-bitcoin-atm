@@ -102,6 +102,7 @@ fn heartbeat() {
 /// that wedges mid-session simply stops the ATM with no further log output. We
 /// cannot unwedge it from here, but we can stop it costing money, and we can say
 /// something on the serial log instead of going quiet.
+#[cfg_attr(feature = "screen_test", allow(dead_code))]
 fn spawn_stall_watchdog() {
     heartbeat();
     thread::spawn(|| loop {
@@ -731,6 +732,11 @@ fn main() {
         None
     };
 
+    // Not in the bring-up build: `screen_test::run` is `-> !` and never reaches
+    // the state machine, so nothing there ever calls `heartbeat()` and the
+    // watchdog would force the (already shut) slot closed at 180s and then
+    // `esp_restart()` the panel test every 10 minutes.
+    #[cfg(not(feature = "screen_test"))]
     spawn_stall_watchdog();
 
     log::debug!("Initializing coin detector...");
@@ -878,6 +884,14 @@ fn main() {
 
                     loop {
                         heartbeat();
+                        // This loop only exits when a coin arrives, so without
+                        // this the panel-death latch could not be acted on until
+                        // after a whole customer session had already been taken
+                        // blind. Break to the outer loop, which owns the check.
+                        #[cfg(not(feature = "jc3248"))]
+                        if panel_health::PANEL_DEAD.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
                         if let Some(cents) = coin_detector.check_for_coin() {
                             current_amount_cents = cents;
                             persist_credit(&mut config, current_amount_cents);
@@ -996,10 +1010,12 @@ fn main() {
                             if trailing_cents > 0 =>
                         {
                             current_amount_cents = trailing_cents;
+                            persist_credit(&mut config, current_amount_cents);
                             app_state = AppState::CountingCoins(current_amount_cents);
                         }
                         coins::CoinInteraction::Button { trailing_cents } if trailing_cents > 0 => {
                             current_amount_cents = trailing_cents;
+                            persist_credit(&mut config, current_amount_cents);
                             app_state = AppState::CountingCoins(current_amount_cents);
                         }
                         coins::CoinInteraction::Timeout { .. } => {
@@ -1019,8 +1035,17 @@ fn main() {
                                 let _ = display.home_screen(&mut spi, &mut delay);
                             }
                         }
-                        coins::CoinInteraction::Unrecognised => {
+                        coins::CoinInteraction::Unrecognised { trailing_cents } => {
                             report_swallowed_coin(&mut *display, &mut spi, &mut delay);
+                            // A coin that was mid-fall when the unrecognised one
+                            // closed still belongs to whoever paid for it, and
+                            // re-entering Idle calls reset(), which would destroy
+                            // it. Start a session instead.
+                            if trailing_cents > 0 {
+                                current_amount_cents = trailing_cents;
+                                persist_credit(&mut config, current_amount_cents);
+                                app_state = AppState::CountingCoins(current_amount_cents);
+                            }
                         }
                         coins::CoinInteraction::Coin(val) => {
                             current_amount_cents = val;
@@ -1047,6 +1072,14 @@ fn main() {
                 }
 
                 loop {
+                    // A panel that died mid-deposit must not keep taking coins
+                    // for the rest of the 6-minute window. Break to the outer
+                    // loop with the credit intact; it takes the ATM out of
+                    // service and puts the amount on the notice.
+                    #[cfg(not(feature = "jc3248"))]
+                    if panel_health::PANEL_DEAD.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
                     // The timeout window restarts after every accepted coin.
                     // wait_for_event lights the LED when it opens the slot and
                     // clears it the moment the slot shuts again.
@@ -1075,7 +1108,14 @@ fn main() {
                             app_state = AppState::WithdrawReady(current_amount_cents);
                             break;
                         }
-                        coins::CoinInteraction::Unrecognised => {
+                        coins::CoinInteraction::Unrecognised { trailing_cents } => {
+                            // Fold in a coin that was still falling when the
+                            // unrecognised train closed — it was paid for by
+                            // this session — before redrawing the total.
+                            if trailing_cents > 0 {
+                                current_amount_cents += trailing_cents;
+                                persist_credit(&mut config, current_amount_cents);
+                            }
                             report_swallowed_coin(&mut *display, &mut spi, &mut delay);
                             // Put the running total back on screen: the notice
                             // replaced it, and the session continues.
@@ -1165,11 +1205,35 @@ fn main() {
                 input.clear_activation();
                 let start_time = Instant::now();
                 let mut led_on = false;
+                let mut grace_expired = false;
                 loop {
                     heartbeat();
+                    // The QR is meant to be on the glass for up to ten minutes.
+                    // If the panel died there is nothing to scan, so stop rather
+                    // than blink at a blank screen for the rest of the window.
+                    // Release the credit exactly as the two exits below do: the
+                    // code was reported drawn and the NVS record already cleared,
+                    // so claiming on the out-of-service notice that this amount
+                    // was "NOT paid out" could well be a lie.
+                    #[cfg(not(feature = "jc3248"))]
+                    if panel_health::PANEL_DEAD.load(std::sync::atomic::Ordering::Relaxed) {
+                        current_amount_cents = 0;
+                        app_state = AppState::Idle;
+                        break;
+                    }
                     // Grace period: the QR takes seconds to appear on e-paper,
                     // and cancelling it destroys the code irrecoverably.
-                    if start_time.elapsed() >= QR_GRACE_PERIOD && input.is_active() {
+                    //
+                    // Clearing at the boundary is what makes the window actually
+                    // ignore a press rather than merely postpone it: `is_active`
+                    // consumes a latch set by an ISR, so a tap made while the
+                    // panel was still drawing survives the wait and would fire
+                    // the instant the window closed.
+                    if !grace_expired && start_time.elapsed() >= QR_GRACE_PERIOD {
+                        input.clear_activation();
+                        grace_expired = true;
+                    }
+                    if grace_expired && input.is_active() {
                         // The code stays claimable: it has no expiry and the ATM
                         // is offline, so "reset" clears the pixels and the RAM
                         // counter but revokes nothing.
