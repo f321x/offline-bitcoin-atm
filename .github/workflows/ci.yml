@@ -3,6 +3,12 @@ name: CI
 on:
   pull_request:
     branches: [master]
+  # A tag is a distinct event from a branch push, so this alone does not gate a
+  # release — release.yml runs the same checks itself (see `checks` there). This
+  # is here so master is never left unverified between PRs.
+  push:
+    branches: [master]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -25,6 +31,12 @@ jobs:
 
       - name: Run unit tests
         run: cargo test --lib --no-default-features --target x86_64-unknown-linux-gnu
+
+      # The host build is the fourth documented configuration and was never
+      # linted by any job. `--lib --tests` (not `--all-targets`) because the
+      # binary cannot build for x86 at all.
+      - name: Clippy (host lib + tests)
+        run: cargo clippy --lib --tests --no-default-features --target x86_64-unknown-linux-gnu -- -D warnings
 
   build-esp32:
     name: Build ESP32

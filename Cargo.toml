@@ -11,6 +11,14 @@ path = "src/lib.rs"
 
 [[bin]]
 name = "offline-bitcoin-atm"
+# The binary has no tests of its own — every unit test lives in the lib target,
+# which is the only one that builds for the host. Without `test = false` cargo
+# still creates a test target for the bin, so `--tests`/`--all-targets` tried to
+# compile the ESP-only binary for x86 (and, with `harness = false`, compiled a
+# unit with --cfg test but no --test, dropping every #[test] fn while keeping the
+# #[cfg(test)] module — which made the documented clippy command fail with
+# "unused import" errors in files the contributor never touched).
+test = false
 harness = false # do not use the built in cargo test harness -> resolve rust-analyzer errors
 
 [profile.release]

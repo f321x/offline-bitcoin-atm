@@ -7,10 +7,35 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
+  # A tag push is a distinct event from a branch push, so ci.yml never sees the
+  # tree a tag points at: both existing tags were cut from direct-to-master
+  # commits CI never ran on, and a regression in the LNURL AES/bech32 money
+  # crypto that still compiles would have shipped. Run the checks here as a
+  # dependency of the build.
+  checks:
+    name: Tests & lint
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86-tests
+      - name: Run unit tests
+        run: cargo test --lib --no-default-features --target x86_64-unknown-linux-gnu
+      - name: Clippy (host lib + tests)
+        run: cargo clippy --lib --tests --no-default-features --target x86_64-unknown-linux-gnu -- -D warnings
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
   release:
     name: Build & Release
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,8 +102,14 @@ jobs:
             firmware-esp32s3-${{ github.ref_name }}.bin
             firmware-esp32s3-${{ github.ref_name }}.elf
 
-      # NOTE: GitHub Pages is deployed by docs.yml, not here. Publishing this
-      # release fires docs.yml's `release: published` trigger, which rebuilds the
-      # full site (docs + web flasher) and bundles this release's firmware assets.
-      # Keeping a single Pages deployer avoids the two workflows clobbering each
-      # other's deployment.
+      # GitHub Pages is deployed by docs.yml, not here — keeping a single Pages
+      # deployer avoids the two workflows clobbering each other. It has to be
+      # triggered EXPLICITLY: GitHub does not create workflow runs for events
+      # raised with GITHUB_TOKEN, and softprops/action-gh-release defaults to
+      # that token, so docs.yml's `release: published` trigger could never fire.
+      # The site therefore kept serving whatever release was current at the last
+      # docs push, potentially many versions old.
+      - name: Rebuild the Pages site with this release's firmware
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run docs.yml --ref ${{ github.event.repository.default_branch }}

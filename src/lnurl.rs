@@ -39,9 +39,16 @@ pub fn make_lnurl(base_url: &str, atm_secret: &str, amount: u64) -> String {
     // Encode to URL-safe base64
     let encoded = URL_SAFE.encode(&salted);
 
-    // Build full URL
-    let prepared_url = format!("{}?atm=1&p={}", base_url, encoded);
-    log::debug!("prepared url: {}", &prepared_url);
+    // Build full URL. `?p=` only, matching the cited reference
+    // (lnbits/fossa 103_lnurl.ino:105) and the current extension handler, which
+    // declares `payload: str = Query(..., alias="p")` and never reads `atm`. The
+    // legacy lnurldevice extension does branch on `atm`, but its xor_decrypt
+    // cannot read this firmware's "Salted__" AES payload anyway, so the six
+    // characters bought no compatibility — they only made the QR bigger.
+    let prepared_url = format!("{}?p={}", base_url, encoded);
+    // NOTE: deliberately not logged. The runtime log level is Debug, and the
+    // full URL is a bearer instrument: anyone reading the serial console (or a
+    // captured log) can redeem it before the customer does.
 
     // Encode as bech32 with "lnurl" HRP
     let hrp = Hrp::parse("lnurl").expect("Valid HRP");
@@ -92,7 +99,7 @@ mod tests {
 
     fn decode_lnurl_to_url(lnurl: &str) -> String {
         let (_, data) = bech32::decode(lnurl).expect("Valid bech32");
-        let url_bytes: Vec<u8> = data.iter().map(|fe| u8::from(*fe)).collect();
+        let url_bytes: Vec<u8> = data.to_vec();
         String::from_utf8(url_bytes).expect("Valid UTF-8")
     }
 
@@ -153,7 +160,7 @@ mod tests {
             let lnurl = make_lnurl(base_url, secret, amount);
 
             let url = decode_lnurl_to_url(&lnurl);
-            let encoded_payload = url.split("&p=").nth(1).expect("Should have p parameter");
+            let encoded_payload = url.split("?p=").nth(1).expect("Should have p parameter");
 
             assert_eq!(
                 encoded_payload.len() % 22,
@@ -167,23 +174,32 @@ mod tests {
     }
 
     #[test]
-    fn test_realistic_lnurl_fits_pinned_qr_version() {
-        // generate_qrcode pins QR Version 6 (util.rs). Its byte-mode capacity
-        // at EC L is only 134 chars — a realistic LNURL (~175 chars) fits
-        // solely because bech32's UPPERCASE output lands in the larger QR
-        // alphanumeric mode (195 chars). This pins both choices together: a
-        // lowercase bech32 change or a lower version pin would make the ATM
-        // fail at payout time with "Failed to generate QR code".
+    fn test_lnurl_is_uppercase_for_alphanumeric_qr_mode() {
+        // bech32's UPPERCASE output lets the encoder use QR alphanumeric mode,
+        // which holds ~40% more characters than byte mode at the same version.
+        // A lowercase change here would silently push every payout to a larger,
+        // denser QR — on the 2.13" panel that means fewer pixels per module on
+        // the screen with the least room to spare.
         let base_url = "https://demo.lnbits.com/fossa/api/v1/lnurl/AbCdE";
         let lnurl = make_lnurl(base_url, "atm_secret_key_1234567890", 9999);
         assert!(
-            lnurl.len() > 134,
-            "test URL too short to pin the alphanumeric-mode requirement (len {})",
-            lnurl.len()
+            lnurl.chars().all(|c| !c.is_lowercase()),
+            "LNURL must be uppercase to stay in QR alphanumeric mode: {lnurl}"
         );
+        assert!(crate::util::generate_qrcode(&lnurl).is_ok());
+    }
+
+    #[test]
+    fn test_long_self_hosted_url_still_encodes() {
+        // A self-hosted host plus a reverse-proxy prefix used to exceed the
+        // pinned Version 6 capacity and fail at payout time — after the coins
+        // were already in the cash box.
+        let base_url = "https://lnbits.my-coffee-shop.example.com/lnbits/fossa/api/v1/lnurl/Uybq2";
+        assert!(base_url.len() > 61);
+        let lnurl = make_lnurl(base_url, "atm_secret_key_1234567890", 250);
         assert!(
             crate::util::generate_qrcode(&lnurl).is_ok(),
-            "LNURL of len {} must fit the pinned QR version",
+            "LNURL of len {} must still encode",
             lnurl.len()
         );
     }
@@ -202,10 +218,13 @@ mod tests {
 
         let url = decode_lnurl_to_url(&lnurl);
         assert!(url.starts_with(base_url));
-        assert!(url.contains("?atm=1&p="));
+        // `?p=` only: the Fossa handler reads no other query parameter, and every
+        // extra character costs QR capacity on the smallest panels.
+        assert!(url.contains("?p="));
+        assert!(!url.contains("atm=1"), "dead atm=1 flag must not come back");
 
         // Extract and decode base64 payload
-        let encoded_payload = url.split("&p=").nth(1).expect("Should have p parameter");
+        let encoded_payload = url.split("?p=").nth(1).expect("Should have p parameter");
         let decoded = URL_SAFE.decode(encoded_payload).expect("Valid base64");
 
         // Verify Salted__ header and extract salt + ciphertext

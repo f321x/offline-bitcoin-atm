@@ -104,6 +104,17 @@ where
         delay: &mut DELAY,
         qr_content: &str,
     ) -> Result<(), Box<dyn std::error::Error>>;
+    /// Plain-text notice screen. Needs no QR, no icons and no data, so it is the
+    /// one screen that can still be drawn when everything else has failed: a
+    /// swallowed coin, a payout whose QR could not be rendered, or a panel the
+    /// firmware is about to stop using.
+    fn show_message(
+        &mut self,
+        spi: &mut SPI,
+        delay: &mut DELAY,
+        title: &str,
+        body: &str,
+    ) -> Result<(), Box<dyn std::error::Error>>;
     fn clean(&mut self, spi: &mut SPI, delay: &mut DELAY)
         -> Result<(), Box<dyn std::error::Error>>;
     fn show_orangeclock(

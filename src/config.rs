@@ -13,6 +13,9 @@ const KEY_CURRENCY: &str = "currency";
 const KEY_DISPLAY_TYPE: &str = "display_type";
 const KEY_BOARD_TYPE: &str = "board_type";
 const KEY_ROTATION: &str = "rotation";
+const KEY_PENDING_CENTS: &str = "pending_cents";
+/// All-or-nothing marker around the four LNBits keys. NVS keys must be ≤15 chars.
+const KEY_CFG_VALID: &str = "cfg_valid";
 
 // OrangeClock NVS keys (all ≤15 chars)
 const KEY_OC_ENABLED: &str = "oc_enabled";
@@ -42,18 +45,42 @@ impl Config {
         &mut self,
         connection: &LNBitsConnection,
     ) -> Result<(), esp_idf_svc::sys::EspError> {
+        // Clear the validity marker first, write the fields, set it last.
+        //
+        // The four set_str calls are each individually durable but not atomic
+        // together, and the reader only ever checked that all four keys EXIST —
+        // which is always true on a re-configuration, because the old values are
+        // still there. A power cut (or an Err) between them therefore booted the
+        // ATM with the NEW base_url paired to the OLD secret: it came up looking
+        // perfectly healthy, swallowed every customer's coins, and minted LNURLs
+        // the new Fossa device cannot decrypt.
+        self.nvs.set_u32(KEY_CFG_VALID, 0)?;
         self.nvs.set_str(KEY_BASE_URL, &connection.base_url)?;
         self.nvs
             .set_str(KEY_PAGE_BASE_URL, &connection.page_base_url)?;
         self.nvs.set_str(KEY_ATM_SECRET, &connection.atm_secret)?;
         self.nvs.set_str(KEY_CURRENCY, &connection.currency)?;
-        log::debug!("persisted lnbits connection to storage: {:?}", connection);
+        self.nvs.set_u32(KEY_CFG_VALID, 1)?;
+        log::debug!("persisted lnbits connection to storage");
         Ok(())
     }
 
     pub fn get_lnbits_connection(
         &self,
     ) -> Result<Option<LNBitsConnection>, esp_idf_svc::sys::EspError> {
+        // Absent marker = written by a firmware from before the marker existed;
+        // the all-four-keys-present check below still covers a torn FIRST write,
+        // so treat it as valid rather than pushing working devices into the
+        // portal on upgrade. An explicit 0 means a rewrite was interrupted.
+        if self.nvs.get_u32(KEY_CFG_VALID)? == Some(0) {
+            log::error!(
+                "Stored LNBits configuration is marked incomplete — a previous save was \
+                 interrupted. Starting the config portal rather than running with a \
+                 half-written config."
+            );
+            return Ok(None);
+        }
+
         let mut buf = [0u8; 256];
 
         let base_url = match self.nvs.get_str(KEY_BASE_URL, &mut buf)? {
@@ -146,6 +173,40 @@ impl Config {
         }
     }
 
+    // --- In-flight transaction credit ---
+
+    /// Persist money that has been taken from the customer but not yet turned
+    /// into a displayed LNURL.
+    ///
+    /// The running total otherwise lives only in a stack local, and the window
+    /// is long by design (the 6-minute idle timer restarts after every coin), so
+    /// any reset in the middle of a deposit silently destroyed credit for coins
+    /// that were already in the cash box, with nothing but a log line on a serial
+    /// port nobody is watching. The realistic trigger is external: the 12V
+    /// acceptor step-up browning out the rail during an e-paper refresh, a mains
+    /// cut, or an operator power-cycle.
+    ///
+    /// Written once per accepted coin. NVS wear-levels across its partition and
+    /// a busy ATM sees a few hundred coins a day, so this is well inside the
+    /// flash's endurance.
+    pub fn set_pending_credit(&mut self, cents: u64) -> Result<(), esp_idf_svc::sys::EspError> {
+        self.nvs
+            .set_u32(KEY_PENDING_CENTS, cents.min(u32::MAX as u64) as u32)
+    }
+
+    /// Credit left over from a session that was interrupted before its QR was
+    /// drawn. Zero when there is nothing outstanding.
+    pub fn get_pending_credit(&self) -> u64 {
+        match self.nvs.get_u32(KEY_PENDING_CENTS) {
+            Ok(Some(v)) => u64::from(v),
+            Ok(None) => 0,
+            Err(e) => {
+                log::error!("Failed to read pending credit: {e:?}");
+                0
+            }
+        }
+    }
+
     // --- OrangeClock configuration ---
 
     pub fn persist_orangeclock(
@@ -165,17 +226,23 @@ impl Config {
         Ok(())
     }
 
+    /// The active OrangeClock configuration, or `None` when the feature is off.
     pub fn get_orangeclock(&self) -> Result<Option<OrangeClockConfig>, esp_idf_svc::sys::EspError> {
+        Ok(self.get_orangeclock_settings()?.filter(|oc| oc.enabled))
+    }
+
+    /// The stored OrangeClock settings regardless of the enable flag, so the
+    /// config portal can round-trip them: turning the feature off and back on
+    /// must not silently discard the operator's SSID, currency and item choices.
+    pub fn get_orangeclock_settings(
+        &self,
+    ) -> Result<Option<OrangeClockConfig>, esp_idf_svc::sys::EspError> {
         let mut buf = [0u8; 64];
 
         let enabled = match self.nvs.get_str(KEY_OC_ENABLED, &mut buf)? {
             Some(s) => s == "1",
             None => return Ok(None),
         };
-
-        if !enabled {
-            return Ok(None);
-        }
 
         let mut buf_large = [0u8; 256];
 
@@ -200,7 +267,7 @@ impl Config {
         };
 
         let price_currency = match self.nvs.get_str(KEY_OC_CURRENCY, &mut buf)? {
-            Some(s) => PriceCurrency::from_str(s),
+            Some(s) => PriceCurrency::from_code(s),
             None => PriceCurrency::USD,
         };
 

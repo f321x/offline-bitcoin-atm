@@ -7,7 +7,7 @@
 // happen to be installed on the build machine.
 import "../assets/fonts/InterVariable-Latin.ttf";
 
-export enum AtmScreen { home, amount, qr, orangeclock, setup }
+export enum AtmScreen { home, amount, qr, orangeclock, setup, message }
 
 // One OrangeClock data tile: tracked-caps label above a large value, both
 // centered on a rounded dark card that stretches to fill the row.
@@ -15,6 +15,12 @@ component OcTile inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <color> value-color: white;
+    // A disabled or unavailable item resolves to an empty string. Without this
+    // the card still renders — a labelled tile with nothing under it — so a
+    // stock unit (Moscow Time unchecked by default) permanently showed an empty
+    // "MOSCOW" card, and an operator who picked only unimplemented items got
+    // three blank tiles forever.
+    visible: root.value != "";
     background: #ffffff0a;
     border-radius: 12px;
     border-width: 1px;
@@ -64,12 +70,23 @@ export component AppWindow inherits Window {
     in property <AtmScreen> screen: AtmScreen.home;
     // Config-portal AP name, set from Rust (wifi::AP_SSID) before the setup screen shows.
     in property <string> ap-ssid: "";
+    // WPA2 password for the setup AP (per-device, derived from the MAC).
+    in property <string> ap-password: "";
     in property <string> amount-text: "";
     in property <image> qr-image;
+    // Rendered QR side in pixels, set from Rust as modules * whole-pixel scale.
+    // The matrix is no longer a fixed 41x41 (the QR version follows the payload
+    // length), and a non-integer scale turns `image-rendering: pixelated` into
+    // uneven module widths, which is exactly what makes a code hard to scan.
+    in property <length> qr-px: 205px;
     in property <string> oc-price: "";
     in property <string> oc-block: "";
     in property <string> oc-fees: "";
     in property <string> oc-moscow: "";
+    // Plain-text notice (swallowed coin, failed payout, out of service). Needs
+    // no QR, no icons and no fetched data, so it is drawable when nothing else is.
+    in property <string> msg-title: "";
+    in property <string> msg-body: "";
 
     if screen == AtmScreen.home: VerticalLayout {
         alignment: center;
@@ -98,9 +115,9 @@ export component AppWindow inherits Window {
     if screen == AtmScreen.qr: HorizontalLayout {
         padding: 16px;
         spacing: 24px;
-        // QR card: the Version 6 code is always 41x41 modules; 5px per module
-        // gives a pixel-exact 205px image (image-rendering: pixelated), and the
-        // white card adds a 20px (= 4 modules) quiet zone all around.
+        // QR card: a white 245px card with the code centred inside it, leaving a
+        // quiet zone all around. `qr-px` is a whole multiple of the module count
+        // so every module lands on the same number of physical pixels.
         VerticalLayout {
             alignment: center;
             Rectangle {
@@ -110,8 +127,8 @@ export component AppWindow inherits Window {
                 border-radius: 12px;
                 Image {
                     source: root.qr-image;
-                    width: 205px;
-                    height: 205px;
+                    width: root.qr-px;
+                    height: root.qr-px;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     image-rendering: pixelated;
@@ -140,9 +157,20 @@ export component AppWindow inherits Window {
         }
         Rectangle { height: 4px; }
         Text { text: "Setup required"; color: white; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
-        Text { text: "Connect to the WiFi network \"" + root.ap-ssid + "\" and open"; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: "Connect to the WiFi network \"" + root.ap-ssid + "\""; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: "password: " + root.ap-password; color: white; font-size: 20px; font-weight: 800; horizontal-alignment: center; }
+        Text { text: "then open"; color: #9aa0aa; horizontal-alignment: center; }
         Text { text: "http://192.168.71.1"; color: #f7931a; font-size: 30px; font-weight: 800; horizontal-alignment: center; }
         Text { text: "(or http://atm.local) and submit the configuration"; color: #9aa0aa; font-size: 14px; horizontal-alignment: center; }
+    }
+
+    if screen == AtmScreen.message: VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        padding-left: 40px;
+        padding-right: 40px;
+        Text { text: root.msg-title; color: #f7931a; font-size: 30px; font-weight: 800; wrap: word-wrap; horizontal-alignment: center; }
+        Text { text: root.msg-body; color: #9aa0aa; wrap: word-wrap; horizontal-alignment: center; }
     }
 
     if screen == AtmScreen.orangeclock: VerticalLayout {
