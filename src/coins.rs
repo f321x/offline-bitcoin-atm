@@ -28,7 +28,10 @@ pub enum CoinInteraction {
     /// The acceptor took a coin whose pulse count maps to no denomination. The
     /// money is already in the cash box and cannot be handed back, so the caller
     /// must say so on screen instead of letting the total silently not move.
-    Unrecognised,
+    /// Carries a trailing coin for the same reason as `Button`.
+    Unrecognised {
+        trailing_cents: u64,
+    },
     /// The wait elapsed with no interaction. Carries a trailing coin for the same
     /// reason as `Button`.
     Timeout {
@@ -279,12 +282,15 @@ mod esp_impl {
         /// work (idle display refresh, coin auto-timeout).
         ///
         /// The acceptor is enabled only while waiting: it is disabled again by
-        /// the time the call returns (mid-pulse-train for a detected coin, and
-        /// explicitly on button press and on timeout), so a coin inserted outside
-        /// a wait is physically rejected instead of silently counted. Both exit
-        /// arms first drain a train that is still arriving and hand its value back
-        /// to the caller, so a coin that was mid-fall when the user pressed the
-        /// button belongs to that user's session.
+        /// the time the call returns — mid-pulse-train for a detected coin, and
+        /// explicitly on button press, on timeout and on an unrecognised coin —
+        /// so a coin inserted outside a wait is physically rejected instead of
+        /// silently counted. **Every** exit arm must hold that invariant, because
+        /// each of them hands control to a caller that blocks on a multi-second
+        /// panel refresh. The three explicit arms first drain a train that is
+        /// still arriving and hand its value back to the caller, so a coin that
+        /// was mid-fall when the user pressed the button belongs to that user's
+        /// session.
         ///
         /// `on_accepting` is invoked whenever the slot opens or closes, including
         /// the mid-wait inhibit on the first pulse of a coin. The caller wires it
@@ -325,7 +331,19 @@ mod esp_impl {
                     return CoinInteraction::Coin(cents);
                 }
                 if self.take_unrecognised() > 0 {
-                    return CoinInteraction::Unrecognised;
+                    // `check_for_coin` re-opened the slot on its way out, which
+                    // the OrangeClock loop (the one caller that polls it
+                    // directly) depends on. This caller is about to block on a
+                    // full-panel notice with nothing polling, so shut it again
+                    // exactly like the Button and Timeout arms: otherwise the
+                    // notice is drawn with the slot open and a lit button, and
+                    // every coin dropped into it accumulates into ONE train
+                    // that COIN_MAP turns into the wrong denomination — two 10c
+                    // coins credit 1.00 EUR, two 20c coins credit 1 cent.
+                    self.set_accepting(false);
+                    on_accepting(false);
+                    let trailing_cents = self.drain_trailing();
+                    return CoinInteraction::Unrecognised { trailing_cents };
                 }
 
                 if Instant::now() >= deadline {
