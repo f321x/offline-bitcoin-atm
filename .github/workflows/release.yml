@@ -43,7 +43,11 @@ jobs:
       - uses: esp-rs/xtensa-toolchain@v1.5
         with:
           default: true
-          buildtargets: esp32 esp32s3
+          # COMMA-separated, no space. The action interpolates this straight
+          # into an unquoted `espup install --targets ${{ inputs.buildtargets }}`,
+          # so a space makes bash word-split it and espup rejects the second
+          # target as a stray positional ("unexpected argument 'esp32s3' found").
+          buildtargets: esp32,esp32s3
           ldproxy: true
 
       - name: Install python3-venv
