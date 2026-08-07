@@ -44,9 +44,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # PIN THE TOOLCHAIN. This action's `version` input defaults to `latest`, so
+      # every run installed whatever espup had most recently shipped, and a green
+      # build could turn red with no change on our side. That is exactly what
+      # happened: somewhere between 1.90.0.0 and the 1.97.0.0 that `latest` now
+      # resolves to, the Xtensa LLVM backend lost the ability to
+      # instruction-select a float constant pool —
+      #   Cannot select: XtensaISD::PCREL_WRAPPER TargetConstantPool
+      #     <[2 x float] [float -1.0, float 1.0]>
+      # serde_core's `impl Deserialize for f32` emits precisely that array (it
+      # picks a sign then calls copysign, to keep NaN's sign across the f64->f32
+      # narrowing), and mempool::DifficultyResponse deserializes f32, so both the
+      # esp32 and esp32s3 jobs died inside serde_json. 1.90.0.0 is verified to
+      # build all three configurations; re-verify locally before raising it.
       - uses: esp-rs/xtensa-toolchain@v1.5
         with:
           default: true
+          version: "1.90.0.0"
           buildtargets: esp32
           ldproxy: true
 
@@ -70,9 +84,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned for the reason documented in build-esp32 above.
       - uses: esp-rs/xtensa-toolchain@v1.5
         with:
           default: true
+          version: "1.90.0.0"
           buildtargets: esp32s3
           ldproxy: true
 

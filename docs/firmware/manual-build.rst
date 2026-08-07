@@ -15,10 +15,17 @@ first. Then install the ESP toolchain:
 .. code-block:: bash
 
    cargo install espup --locked
-   espup install
+   espup install --toolchain-version 1.90.0.0
    cat $HOME/export-esp.sh >> ~/.bashrc
    source ~/.bashrc
    cargo install espflash ldproxy
+
+.. note::
+
+   Pass ``--toolchain-version`` exactly as shown. A release after 1.90.0.0
+   regressed the Xtensa LLVM backend, which then fails to compile
+   ``serde_json``'s ``f32`` path with ``Cannot select: XtensaISD::PCREL_WRAPPER
+   TargetConstantPool``. CI pins the same version.
 
 Build and flash
 ---------------

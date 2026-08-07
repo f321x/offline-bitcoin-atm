@@ -15,10 +15,16 @@ v5.5. Install the toolchain with `espup <https://github.com/esp-rs/espup>`_:
 .. code-block:: bash
 
    cargo install espup --locked
-   espup install
+   espup install --toolchain-version 1.90.0.0
    cat $HOME/export-esp.sh >> ~/.bashrc
    source ~/.bashrc
    cargo install cargo-generate espflash ldproxy
+
+``rust-toolchain.toml`` pins only the toolchain *name*, not its version, so
+``--toolchain-version`` has to be given explicitly: a release after 1.90.0.0
+regressed the Xtensa LLVM backend, which then fails to compile ``serde_json``'s
+``f32`` path with ``Cannot select: XtensaISD::PCREL_WRAPPER TargetConstantPool``.
+CI pins the same version — see ``.github/workflows/ci.yml``.
 
 Build & flash
 -------------
