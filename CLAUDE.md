@@ -45,12 +45,14 @@ RUSTUP_TOOLCHAIN=stable cargo clippy --lib --tests --no-default-features \
 
 ```bash
 cargo install espup --locked
-espup install
+espup install --toolchain-version 1.90.0.0
 cat $HOME/export-esp.sh >> ~/.bashrc
 cargo install cargo-generate espflash ldproxy
 ```
 
 The Rust toolchain is pinned to `channel = "esp"` in `rust-toolchain.toml`. Target is `xtensa-esp32-espidf` with ESP-IDF v5.5.
+
+Pass `--toolchain-version` explicitly: `rust-toolchain.toml` pins only the toolchain *name*, so a bare `espup install` grabs whatever espup ships today. A release after 1.90.0.0 regressed the Xtensa LLVM backend, which can no longer compile `serde_json`'s `f32` path — see the comment on the `esp-rs/xtensa-toolchain` step in `.github/workflows/ci.yml`. CI pins the same version.
 
 ## Architecture
 

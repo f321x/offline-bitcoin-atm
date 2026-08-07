@@ -40,9 +40,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned for the reason documented in ci.yml's build-esp32 job: the input
+      # defaults to `latest`, which no longer compiles serde_json's f32 path for
+      # Xtensa. Keep this in lockstep with ci.yml, otherwise a tag would ship
+      # firmware built by a toolchain CI never exercised.
       - uses: esp-rs/xtensa-toolchain@v1.5
         with:
           default: true
+          version: "1.90.0.0"
           # COMMA-separated, no space. The action interpolates this straight
           # into an unquoted `espup install --targets ${{ inputs.buildtargets }}`,
           # so a space makes bash word-split it and espup rejects the second
