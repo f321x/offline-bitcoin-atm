@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flash Offline Bitcoin ATM</title>
+<title data-i18n="doc_title">Flash Offline Bitcoin ATM</title>
 <style>
 *, *::before, *::after {
     box-sizing: border-box;
@@ -49,6 +49,47 @@ body {
     font-size: 14px;
     color: #888;
     margin-top: 6px;
+}
+
+.langbar {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin-top: 10px;
+}
+
+/* An author-sheet `display: flex` outranks the user agent's
+   `[hidden] { display: none }`, so the switcher would stay visible while
+   hidden without this. It starts hidden and is revealed by script, so a
+   visitor with JS off never sees five dead buttons. */
+.langbar[hidden] {
+    display: none;
+}
+
+.langbar button {
+    padding: 3px 7px;
+    font: inherit;
+    font-size: 12px;
+    color: #777;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.langbar button:hover {
+    color: #c0c0c0;
+}
+
+.langbar button[aria-current="true"] {
+    color: #f7931a;
+    font-weight: 700;
+}
+
+.langbar button:focus-visible {
+    outline: 2px solid #f7931a;
+    outline-offset: 2px;
 }
 
 .card {
@@ -209,17 +250,21 @@ esp-web-install-button button:focus-visible {
     <div class="header">
         <div class="logo">&#9889;</div>
         <h1>Offline Bitcoin ATM</h1>
-        <p>Flash firmware directly from your browser</p>
+        <p data-i18n="tagline">Flash firmware directly from your browser</p>
+        <nav class="langbar" id="langbar" hidden>
+            <button type="button" data-lang="en" lang="en">English</button>
+            <button type="button" data-lang="de" lang="de">Deutsch</button>
+        </nav>
     </div>
 
     <div class="card">
         <ol class="steps">
-            <li>Connect your ESP32 to this computer via USB</li>
-            <li>Click the button below and select the serial port</li>
-            <li>Wait for the firmware to be flashed</li>
+            <li data-i18n="step1">Connect your ESP32 to this computer via USB</li>
+            <li data-i18n="step2">Click the button below and select the serial port</li>
+            <li data-i18n="step3">Wait for the firmware to be flashed</li>
         </ol>
 
-        <p class="note">
+        <p class="note" data-i18n="note_jc3248">
             <strong>JC3248 touchscreen (ESP32&#8209;S3):</strong> this board has no
             USB&#8209;serial bridge &mdash; the USB&#8209;C port is wired straight to
             the chip, so the browser cannot always reset it into download mode on its
@@ -233,21 +278,21 @@ esp-web-install-button button:focus-visible {
 
         <div class="flash-container">
             <esp-web-install-button manifest="manifest.json">
-                <button slot="activate">Install Firmware</button>
-                <span slot="unsupported" class="unsupported">
+                <button slot="activate" data-i18n="btn_install">Install Firmware</button>
+                <span slot="unsupported" class="unsupported" data-i18n="unsupported">
                     Your browser does not support Web Serial.<br>
                     Please use Chrome or Edge on desktop.
                 </span>
             </esp-web-install-button>
         </div>
 
-        <p class="hint" id="flasher-unavailable" hidden>
+        <p class="hint" id="flasher-unavailable" hidden data-i18n="flasher_unavailable">
             The browser flasher could not be loaded. Flash manually with
             <code>esptool</code> instead &mdash; see the
             <a href="docs/firmware/manual-build.html">manual build and flash instructions</a>.
         </p>
 
-        <p class="hint">
+        <p class="hint" data-i18n="hint_wifi">
             After flashing, the ATM starts a WiFi access point for configuration.
             Connect to the <strong>LightningATM</strong> network &mdash; it is WPA2-protected
             with a per-device password <strong>atm-xxxxxxxx</strong>, where
@@ -257,7 +302,7 @@ esp-web-install-button button:focus-visible {
             if your device resolves mDNS.
         </p>
 
-        <p class="hint">
+        <p class="hint" data-i18n="hint_stuck">
             Stuck on &ldquo;Preparing installation&rdquo; and never showing an error?
             The chip never entered download mode &mdash; use the BOOT sequence above,
             or flash from a terminal with <code>esptool</code>, as described in the
@@ -269,10 +314,151 @@ esp-web-install-button button:focus-visible {
         </p>
     </div>
 
-    <p class="footer">
+    <p class="footer" data-i18n="footer">
         <a href="https://github.com/f321x/offline-bitcoin-atm">GitHub</a>
         &mdash; see the README for full assembly and setup instructions
     </p>
 </div>
+<script type="application/json" id="i18n-catalog">
+{
+  "de": {
+    "doc_title": "Offline Bitcoin ATM flashen",
+    "tagline": "Firmware direkt aus dem Browser flashen",
+    "step1": "Verbinde deinen ESP32 per USB mit diesem Computer",
+    "step2": "Klicke auf die Schaltfläche unten und wähle den seriellen Port aus",
+    "step3": "Warte, bis die Firmware fertig geflasht ist",
+    "note_jc3248": "<strong>JC3248 Touchscreen (ESP32&#8209;S3):</strong> Dieses Board hat keinen USB&#8209;Seriell&#8209;Wandler &ndash; der USB&#8209;C&#8209;Anschluss führt direkt zum Chip, deshalb kann der Browser es nicht immer selbst in den Download&#8209;Modus versetzen. Wenn die Installation bei &bdquo;Preparing installation&ldquo; hängen bleibt, halte <strong>BOOT</strong> gedrückt (die innere der beiden kleinen Tasten an der Rückkante), tippe daneben kurz auf <strong>RST</strong> und halte BOOT weiter gedrückt, während du auf &bdquo;Firmware installieren&ldquo; klickst. Versorge das Board über einen USB&#8209;A&#8209;Port &ndash; sein USB&#8209;C&#8209;Anschluss hat keine CC&#8209;Pull&#8209;downs, ein C&#8209;auf&#8209;C&#8209;Kabel bringt VBUS daher unter Umständen nie zum Laufen.",
+    "btn_install": "Firmware installieren",
+    "unsupported": "Dein Browser unterstützt Web Serial nicht.<br>Bitte nutze Chrome oder Edge auf dem Desktop.",
+    "flasher_unavailable": "Der Browser&#8209;Flasher konnte nicht geladen werden. Flashe stattdessen manuell mit <code>esptool</code> &ndash; siehe die <a href=\"docs/firmware/manual-build.html\">Anleitung zum manuellen Bauen und Flashen</a>.",
+    "hint_wifi": "Nach dem Flashen startet der ATM einen WLAN&#8209;Access&#8209;Point zur Konfiguration. Verbinde dich mit dem Netzwerk <strong>LightningATM</strong> &ndash; es ist WPA2&#8209;geschützt und hat ein gerätespezifisches Passwort <strong>atm-xxxxxxxx</strong>, wobei <em>xxxxxxxx</em> die letzten vier Bytes der MAC&#8209;Adresse des Access&#8209;Points sind (steht beim Start auch im seriellen Log) &ndash; öffne danach <strong>192.168.71.1</strong> im Browser, oder <strong>atm.local</strong>, falls dein Gerät mDNS auflöst.",
+    "hint_stuck": "Hängt die Installation bei &bdquo;Preparing installation&ldquo;, ohne je einen Fehler zu zeigen? Dann ist der Chip nie in den Download&#8209;Modus gewechselt &ndash; nutze die BOOT&#8209;Sequenz oben, oder flashe im Terminal mit <code>esptool</code>, wie in der <a href=\"docs/firmware/manual-build.html\">manuellen Anleitung</a> beschrieben. Unter Linux kann außerdem der <code>ModemManager</code> den seriellen Port belegen, und ein Flatpak- oder Snap-Browser verbirgt die USB&#8209;IDs, die der Flasher braucht, um die richtige Reset&#8209;Sequenz zu wählen &ndash; ein distributionseigenes Chrome oder Chromium vermeidet beides.",
+    "footer": "<a href=\"https://github.com/f321x/offline-bitcoin-atm\">GitHub</a> &ndash; vollständige Aufbau- und Einrichtungsanleitung in der README"
+  }
+}
+</script>
+<script>
+    // Translations. English is the markup above; the catalogue holds the other
+    // languages, and this swaps the `data-i18n`-tagged nodes in place.
+    //
+    // Catalogue values are author-written literals from this same file and
+    // contain markup (<strong>, <code>, <a>, non-breaking hyphens), so they are
+    // assigned with innerHTML. That is safe ONLY because nothing dynamic is
+    // ever interpolated into them: `?lang` is used as a lookup key and never
+    // reaches the DOM. If a runtime value ever has to appear inside a
+    // translated string, put it in a child node via textContent instead.
+    //
+    // `data-i18n` sets innerHTML, so it must never go on an element whose
+    // translatable text lives in an attribute -- that would delete its children.
+    //
+    // This lives at the end of <body>, not in <head>: it runs synchronously
+    // before first paint, so there is no flash of English, and the elements it
+    // touches already exist.
+    (function () {
+        var STORE_KEY = "flasher-lang";
+        var catalog;
+        try {
+            catalog = JSON.parse(document.getElementById("i18n-catalog").textContent);
+        } catch (e) {
+            return;  // Leave the page in English -- which is what is already rendered.
+        }
+
+        var bar = document.getElementById("langbar");
+        var buttons = [].slice.call(bar.querySelectorAll("button[data-lang]"));
+        var nodes = [].slice.call(document.querySelectorAll("[data-i18n]"));
+
+        // Snapshot the original English before anything overwrites it, so that
+        // switching de -> en restores it instead of compounding edits.
+        var english = {};
+        nodes.forEach(function (el) {
+            english[el.getAttribute("data-i18n")] = el.innerHTML;
+        });
+
+        // hasOwnProperty, not `catalog[code]`: a bare lookup would accept
+        // ?lang=constructor and other Object.prototype members as "known".
+        function known(code) {
+            if (!code) {
+                return null;
+            }
+            var primary = String(code).toLowerCase().split("-")[0];
+            if (primary === "en" || Object.prototype.hasOwnProperty.call(catalog, primary)) {
+                return primary;
+            }
+            return null;
+        }
+
+        function apply(lang) {
+            var dict = lang === "en" ? english : catalog[lang];
+            if (!dict) {
+                return;
+            }
+            document.documentElement.lang = lang;
+            nodes.forEach(function (el) {
+                var value = dict[el.getAttribute("data-i18n")];
+                if (typeof value !== "string") {
+                    return;
+                }
+                if (el.tagName === "TITLE") {
+                    document.title = value;
+                } else {
+                    el.innerHTML = value;
+                }
+            });
+            buttons.forEach(function (button) {
+                if (button.getAttribute("data-lang") === lang) {
+                    button.setAttribute("aria-current", "true");
+                } else {
+                    button.removeAttribute("aria-current");
+                }
+            });
+        }
+
+        // Precedence: ?lang -> stored choice -> browser preference -> English.
+        function detect() {
+            var match = /[?&]lang=([^&#]*)/.exec(window.location.search);
+            var queried = match ? known(match[1]) : null;
+            if (queried) {
+                return queried;
+            }
+            try {
+                var stored = known(localStorage.getItem(STORE_KEY));
+                if (stored) {
+                    return stored;
+                }
+            } catch (e) {
+                // localStorage throws outright when cookies are blocked.
+            }
+            // navigator.languages is the full ordered preference list: a
+            // visitor whose first choice we do not ship may still have one we do.
+            var preferred = navigator.languages || [navigator.language];
+            for (var i = 0; i < preferred.length; i++) {
+                var hit = known(preferred[i]);
+                if (hit) {
+                    return hit;
+                }
+            }
+            return "en";
+        }
+
+        buttons.forEach(function (button) {
+            button.addEventListener("click", function () {
+                var lang = button.getAttribute("data-lang");
+                try {
+                    localStorage.setItem(STORE_KEY, lang);
+                } catch (e) {
+                    // Session-only when storage is unavailable.
+                }
+                apply(lang);
+            });
+        });
+
+        try {
+            apply(detect());
+            bar.hidden = false;
+        } catch (e) {
+            // Whatever rendered stays; English is the fallback.
+        }
+    })();
+</script>
 </body>
 </html>
