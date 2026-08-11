@@ -9,3 +9,22 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
+
+# NOTE on the USB-Serial/JTAG RX FIFO, because the obvious "fix" is wrong.
+#
+# This board's USB-C goes straight to the S3's USB-Serial/JTAG controller, and
+# the running app never reads from it: the generated config leaves the console
+# at CONFIG_ESP_CONSOLE_UART_DEFAULT with USJ as the SECONDARY (output-only)
+# console. So the controller's 64-byte RX FIFO fills and NAKs, and any host that
+# waits for the device to ingest bytes blocks forever — which is exactly how a
+# browser flash that fails to enter download mode hangs on "Preparing
+# installation" rather than reporting an error.
+#
+# Setting CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y does NOT fix that. In both
+# primary and secondary mode the VFS drains the FIFO only from inside read(),
+# via usb_serial_jtag_rx_char_no_driver(), and nothing here reads stdin. Only
+# usb_serial_jtag_driver_install() installs the ISR that empties the FIFO on its
+# own (esp_driver_usb_serial_jtag/src/usb_serial_jtag.c, the
+# USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT handler). That is the change to make
+# if this is ever worth fixing in firmware — and it needs hardware to validate,
+# since it also has to hand the console over with usb_serial_jtag_vfs_use_driver().
