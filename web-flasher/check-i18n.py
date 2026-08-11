@@ -144,14 +144,20 @@ def main():
         )
 
     # English hrefs per key, gathered straight from the markup by the parser.
-    dom_hrefs = {
-        key: set(hrefs) for key, hrefs in parser.hrefs_by_key.items() if hrefs
-    }
+    # Keys with no hrefs are kept (as empty sets) so that a translation which
+    # *adds* a link where English has none is still caught below.
+    dom_hrefs = {key: set(hrefs) for key, hrefs in parser.hrefs_by_key.items()}
 
     for lang in sorted(catalog):
         if lang == "en":
             continue  # already reported above; listing all 12 keys again is noise
         lang_dict = catalog[lang]
+        if not isinstance(lang_dict, dict):
+            problems.append(
+                "[%s] catalogue entry must be an object, got %s"
+                % (lang, type(lang_dict).__name__)
+            )
+            continue
         lang_keys = set(lang_dict)
         missing = sorted(dom_keys - lang_keys)
         extra = sorted(lang_keys - dom_keys)
