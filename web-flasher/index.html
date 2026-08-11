@@ -71,7 +71,7 @@ body {
     padding: 3px 7px;
     font: inherit;
     font-size: 12px;
-    color: #777;
+    color: #999;
     background: none;
     border: none;
     border-radius: 4px;
@@ -267,6 +267,9 @@ esp-web-install-button button:focus-visible {
             <li data-i18n="step3">Wait for the firmware to be flashed</li>
         </ol>
 
+        <!-- Editing this English text? Update the matching key in
+             #i18n-catalog below (the .note and .hint paragraphs that follow
+             are all translated -- see check-i18n.py). -->
         <p class="note" data-i18n="note_jc3248">
             <strong>JC3248 touchscreen (ESP32&#8209;S3):</strong> this board has no
             USB&#8209;serial bridge &mdash; the USB&#8209;C port is wired straight to
@@ -396,9 +399,12 @@ esp-web-install-button button:focus-visible {
     // `data-i18n` sets innerHTML, so it must never go on an element whose
     // translatable text lives in an attribute -- that would delete its children.
     //
-    // This lives at the end of <body>, not in <head>: it runs synchronously
-    // before first paint, so there is no flash of English, and the elements it
-    // touches already exist.
+    // This lives at the end of <body>, not in <head>: the elements it touches
+    // already exist by the time it runs, and running here bounds the flash of
+    // English to parse time rather than eliminating it outright -- the spec
+    // does not guarantee no paint happens before a synchronous end-of-body
+    // script runs, only that it is as early as this page can manage without
+    // moving the translatable markup itself into <head>.
     (function () {
         var STORE_KEY = "flasher-lang";
         var catalog;
@@ -409,6 +415,7 @@ esp-web-install-button button:focus-visible {
         }
 
         var bar = document.getElementById("langbar");
+        if (!bar) { return; }
         var buttons = [].slice.call(bar.querySelectorAll("button[data-lang]"));
         var nodes = [].slice.call(document.querySelectorAll("[data-i18n]"));
 
@@ -444,6 +451,9 @@ esp-web-install-button button:focus-visible {
                     return;
                 }
                 if (el.tagName === "TITLE") {
+                    // document.title takes plain text, not markup, so every
+                    // language's doc_title must contain no HTML entities --
+                    // enforced by check-i18n.py.
                     document.title = value;
                 } else {
                     el.innerHTML = value;
@@ -459,6 +469,10 @@ esp-web-install-button button:focus-visible {
         }
 
         // Precedence: ?lang -> stored choice -> browser preference -> English.
+        //
+        // ?lang is deliberately read-only: it is honored for this pageview
+        // but never written to localStorage, so a shared link with ?lang=de
+        // cannot silently overwrite a visitor's own stored preference.
         function detect() {
             var match = /[?&]lang=([^&#]*)/.exec(window.location.search);
             var queried = match ? known(match[1]) : null;
@@ -499,9 +513,13 @@ esp-web-install-button button:focus-visible {
 
         try {
             apply(detect());
-            bar.hidden = false;
         } catch (e) {
             // Whatever rendered stays; English is the fallback.
+        } finally {
+            // Reveal the switcher unconditionally: a mid-apply throw should
+            // not also strand the visitor without an in-page way back to
+            // English (or to any other language).
+            bar.hidden = false;
         }
     })();
 </script>
