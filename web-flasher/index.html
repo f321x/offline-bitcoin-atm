@@ -254,6 +254,9 @@ esp-web-install-button button:focus-visible {
         <nav class="langbar" id="langbar" hidden>
             <button type="button" data-lang="en" lang="en">English</button>
             <button type="button" data-lang="de" lang="de">Deutsch</button>
+            <button type="button" data-lang="es" lang="es">Español</button>
+            <button type="button" data-lang="fr" lang="fr">Français</button>
+            <button type="button" data-lang="it" lang="it">Italiano</button>
         </nav>
     </div>
 
@@ -334,6 +337,48 @@ esp-web-install-button button:focus-visible {
     "hint_wifi": "Nach dem Flashen startet der ATM einen WLAN&#8209;Access&#8209;Point zur Konfiguration. Verbinde dich mit dem Netzwerk <strong>LightningATM</strong> &ndash; es ist WPA2&#8209;geschützt und hat ein gerätespezifisches Passwort <strong>atm-xxxxxxxx</strong>, wobei <em>xxxxxxxx</em> die letzten vier Bytes der MAC&#8209;Adresse des Access&#8209;Points sind (steht beim Start auch im seriellen Log) &ndash; öffne danach <strong>192.168.71.1</strong> im Browser, oder <strong>atm.local</strong>, falls dein Gerät mDNS auflöst.",
     "hint_stuck": "Hängt die Installation bei &bdquo;Preparing installation&ldquo;, ohne je einen Fehler zu zeigen? Dann ist der Chip nie in den Download&#8209;Modus gewechselt &ndash; nutze die BOOT&#8209;Sequenz oben, oder flashe im Terminal mit <code>esptool</code>, wie in der <a href=\"docs/firmware/manual-build.html\">manuellen Anleitung</a> beschrieben. Unter Linux kann außerdem der <code>ModemManager</code> den seriellen Port belegen, und ein Flatpak- oder Snap-Browser verbirgt die USB&#8209;IDs, die der Flasher braucht, um die richtige Reset&#8209;Sequenz zu wählen &ndash; ein distributionseigenes Chrome oder Chromium vermeidet beides.",
     "footer": "<a href=\"https://github.com/f321x/offline-bitcoin-atm\">GitHub</a> &ndash; vollständige Aufbau- und Einrichtungsanleitung in der README"
+  }
+  ,"es": {
+    "doc_title": "Flashear el Offline Bitcoin ATM",
+    "tagline": "Instala el firmware directamente desde tu navegador",
+    "step1": "Conecta tu ESP32 a este ordenador por USB",
+    "step2": "Pulsa el botón de abajo y selecciona el puerto serie",
+    "step3": "Espera a que termine la instalación del firmware",
+    "note_jc3248": "<strong>Pantalla táctil JC3248 (ESP32&#8209;S3):</strong> esta placa no tiene puente USB&#8209;serie &ndash; el puerto USB&#8209;C está conectado directamente al chip, así que el navegador no siempre puede ponerla en modo descarga por sí solo. Si la instalación se queda en &ldquo;Preparing installation&rdquo;, mantén pulsado <strong>BOOT</strong> (el interior de los dos botones pequeños del borde trasero), pulsa brevemente <strong>RST</strong>, que está al lado, y sigue manteniendo BOOT pulsado mientras haces clic en &ldquo;Instalar firmware&rdquo;. Alimenta la placa desde un puerto USB&#8209;A &ndash; su conector USB&#8209;C no lleva resistencias CC de pull&#8209;down, por lo que un cable de C&#8209;a&#8209;C puede no llegar a activar nunca VBUS.",
+    "btn_install": "Instalar firmware",
+    "unsupported": "Tu navegador no admite Web Serial.<br>Usa Chrome o Edge en un ordenador de escritorio.",
+    "flasher_unavailable": "No se ha podido cargar el instalador del navegador. Flashea manualmente con <code>esptool</code> &ndash; consulta las <a href=\"docs/firmware/manual-build.html\">instrucciones de compilación e instalación manual</a>.",
+    "hint_wifi": "Tras la instalación, el cajero arranca un punto de acceso WiFi para la configuración. Conéctate a la red <strong>LightningATM</strong> &ndash; está protegida con WPA2 y tiene una contraseña propia de cada dispositivo, <strong>atm-xxxxxxxx</strong>, donde <em>xxxxxxxx</em> son los últimos cuatro bytes de la dirección MAC del punto de acceso (también aparece en el registro serie al arrancar) &ndash; y después abre <strong>192.168.71.1</strong> en el navegador, o <strong>atm.local</strong> si tu dispositivo resuelve mDNS.",
+    "hint_stuck": "¿Se queda en &ldquo;Preparing installation&rdquo; sin llegar a mostrar ningún error? El chip no ha entrado en modo descarga &ndash; usa la secuencia BOOT de arriba, o flashea desde un terminal con <code>esptool</code>, como se describe en las <a href=\"docs/firmware/manual-build.html\">instrucciones manuales</a>. En Linux, <code>ModemManager</code> también puede ocupar el puerto serie, y un navegador instalado como Flatpak o Snap oculta los identificadores USB que el instalador necesita para elegir la secuencia de reinicio correcta &ndash; un Chrome o Chromium empaquetado por tu distribución evita ambos problemas.",
+    "footer": "<a href=\"https://github.com/f321x/offline-bitcoin-atm\">GitHub</a> &ndash; consulta el README para las instrucciones completas de montaje y configuración"
+  }
+  ,"fr": {
+    "doc_title": "Flasher l’Offline Bitcoin ATM",
+    "tagline": "Flashez le firmware directement depuis votre navigateur",
+    "step1": "Connectez votre ESP32 à cet ordinateur en USB",
+    "step2": "Cliquez sur le bouton ci&#8209;dessous et sélectionnez le port série",
+    "step3": "Attendez la fin du flashage du firmware",
+    "note_jc3248": "<strong>Écran tactile JC3248 (ESP32&#8209;S3)&nbsp;:</strong> cette carte n&rsquo;a pas de pont USB&#8209;série &ndash; le port USB&#8209;C est relié directement à la puce, le navigateur ne peut donc pas toujours la basculer seul en mode téléchargement. Si l&rsquo;installation bloque sur &laquo;&nbsp;Preparing installation&nbsp;&raquo;, maintenez <strong>BOOT</strong> enfoncé (celui des deux petits boutons situé vers l&rsquo;intérieur, sur le bord arrière), appuyez brièvement sur <strong>RST</strong> juste à côté, puis gardez BOOT enfoncé pendant que vous cliquez sur &laquo;&nbsp;Installer le firmware&nbsp;&raquo;. Alimentez la carte depuis un port USB&#8209;A &ndash; son connecteur USB&#8209;C n&rsquo;a pas de résistances de tirage CC, si bien qu&rsquo;un câble C&#8209;vers&#8209;C peut ne jamais établir le VBUS.",
+    "btn_install": "Installer le firmware",
+    "unsupported": "Votre navigateur ne prend pas en charge Web Serial.<br>Utilisez Chrome ou Edge sur ordinateur.",
+    "flasher_unavailable": "Le flasheur du navigateur n&rsquo;a pas pu être chargé. Flashez manuellement avec <code>esptool</code> &ndash; voir les <a href=\"docs/firmware/manual-build.html\">instructions de compilation et de flashage manuel</a>.",
+    "hint_wifi": "Après le flashage, l&rsquo;ATM démarre un point d&rsquo;accès WiFi pour la configuration. Connectez&#8209;vous au réseau <strong>LightningATM</strong> &ndash; il est protégé en WPA2 par un mot de passe propre à chaque appareil, <strong>atm-xxxxxxxx</strong>, où <em>xxxxxxxx</em> correspond aux quatre derniers octets de l&rsquo;adresse MAC du point d&rsquo;accès (également affichée dans le journal série au démarrage) &ndash; puis ouvrez <strong>192.168.71.1</strong> dans votre navigateur, ou <strong>atm.local</strong> si votre appareil résout le mDNS.",
+    "hint_stuck": "Bloqué sur &laquo;&nbsp;Preparing installation&nbsp;&raquo; sans jamais voir d&rsquo;erreur&nbsp;? La puce n&rsquo;est pas passée en mode téléchargement &ndash; utilisez la séquence BOOT ci&#8209;dessus, ou flashez depuis un terminal avec <code>esptool</code>, comme décrit dans les <a href=\"docs/firmware/manual-build.html\">instructions manuelles</a>. Sous Linux, <code>ModemManager</code> peut aussi accaparer le port série, et un navigateur installé via Flatpak ou Snap masque les identifiants USB dont le flasheur a besoin pour choisir la bonne séquence de réinitialisation &ndash; un Chrome ou Chromium fourni par votre distribution évite ces deux écueils.",
+    "footer": "<a href=\"https://github.com/f321x/offline-bitcoin-atm\">GitHub</a> &ndash; voir le README pour les instructions complètes de montage et de configuration"
+  }
+  ,"it": {
+    "doc_title": "Flashare l’Offline Bitcoin ATM",
+    "tagline": "Installa il firmware direttamente dal browser",
+    "step1": "Collega il tuo ESP32 a questo computer via USB",
+    "step2": "Fai clic sul pulsante qui sotto e seleziona la porta seriale",
+    "step3": "Attendi il completamento del flash del firmware",
+    "note_jc3248": "<strong>Touchscreen JC3248 (ESP32&#8209;S3):</strong> questa scheda non ha un convertitore USB&#8209;seriale &ndash; la porta USB&#8209;C è collegata direttamente al chip, quindi il browser non sempre riesce a metterla in modalità download da solo. Se l&rsquo;installazione si blocca su &ldquo;Preparing installation&rdquo;, tieni premuto <strong>BOOT</strong> (il più interno dei due piccoli pulsanti sul bordo posteriore), premi brevemente <strong>RST</strong> qui accanto, poi continua a tenere premuto BOOT mentre fai clic su &ldquo;Installa firmware&rdquo;. Alimenta la scheda da una porta USB&#8209;A &ndash; il suo connettore USB&#8209;C non ha resistenze di pull&#8209;down CC, quindi un cavo da C a C potrebbe non attivare mai VBUS.",
+    "btn_install": "Installa firmware",
+    "unsupported": "Il tuo browser non supporta Web Serial.<br>Usa Chrome o Edge su desktop.",
+    "flasher_unavailable": "Non è stato possibile caricare il flasher del browser. Esegui il flash manualmente con <code>esptool</code> &ndash; vedi le <a href=\"docs/firmware/manual-build.html\">istruzioni per la compilazione e il flash manuale</a>.",
+    "hint_wifi": "Dopo il flash, l&rsquo;ATM avvia un access point WiFi per la configurazione. Collegati alla rete <strong>LightningATM</strong> &ndash; è protetta con WPA2 da una password specifica per ogni dispositivo, <strong>atm-xxxxxxxx</strong>, dove <em>xxxxxxxx</em> sono gli ultimi quattro byte dell&rsquo;indirizzo MAC dell&rsquo;access point (stampato anche nel log seriale all&rsquo;avvio) &ndash; poi apri <strong>192.168.71.1</strong> nel browser, oppure <strong>atm.local</strong> se il tuo dispositivo risolve il mDNS.",
+    "hint_stuck": "Bloccato su &ldquo;Preparing installation&rdquo; senza che compaia mai un errore? Il chip non è entrato in modalità download &ndash; usa la sequenza BOOT qui sopra, oppure esegui il flash da terminale con <code>esptool</code>, come descritto nelle <a href=\"docs/firmware/manual-build.html\">istruzioni manuali</a>. Su Linux anche <code>ModemManager</code> può occupare la porta seriale, e un browser installato come Flatpak o Snap nasconde gli ID USB di cui il flasher ha bisogno per scegliere la sequenza di reset corretta &ndash; un Chrome o Chromium pacchettizzato dalla distribuzione evita entrambi i problemi.",
+    "footer": "<a href=\"https://github.com/f321x/offline-bitcoin-atm\">GitHub</a> &ndash; consulta il README per le istruzioni complete di assemblaggio e configurazione"
   }
 }
 </script>

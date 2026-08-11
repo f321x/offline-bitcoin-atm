@@ -129,3 +129,14 @@ jobs:
 
       - name: Build docs (warnings as errors)
         run: sphinx-build -W -b html docs _site/docs
+
+  web-flasher-i18n:
+    name: Web Flasher i18n
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Stdlib only, and ubuntu-latest already ships a python3, so this needs
+      # no setup-python step and no dependency install.
+      - name: Check translation catalogue
+        run: python3 web-flasher/check-i18n.py
