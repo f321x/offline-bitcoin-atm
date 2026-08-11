@@ -131,12 +131,32 @@ esp-web-install-button button:focus-visible {
     text-align: center;
 }
 
+.note {
+    margin-top: 20px;
+    padding: 12px 14px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #b0b0c0;
+    background: #0f1a30;
+    border: 1px solid #2a2a4a;
+    border-left: 3px solid #f7931a;
+    border-radius: 6px;
+}
+
+.note strong {
+    color: #e0e0e0;
+}
+
 .hint {
     font-size: 12px;
     color: #666;
     margin-top: 16px;
     line-height: 1.5;
     text-align: center;
+}
+
+.hint a {
+    color: #f7931a;
 }
 
 .footer {
@@ -199,6 +219,18 @@ esp-web-install-button button:focus-visible {
             <li>Wait for the firmware to be flashed</li>
         </ol>
 
+        <p class="note">
+            <strong>JC3248 touchscreen (ESP32&#8209;S3):</strong> this board has no
+            USB&#8209;serial bridge &mdash; the USB&#8209;C port is wired straight to
+            the chip, so the browser cannot always reset it into download mode on its
+            own. If the install stalls on &ldquo;Preparing installation&rdquo;, hold
+            <strong>BOOT</strong> (the inner of the two small buttons on the back
+            edge), tap <strong>RST</strong> beside it, then keep BOOT held down while
+            you click Install. Power the board from a USB&#8209;A port &mdash; its
+            USB&#8209;C connector has no CC pull&#8209;downs, so a C&#8209;to&#8209;C
+            cable may never bring up VBUS.
+        </p>
+
         <div class="flash-container">
             <esp-web-install-button manifest="manifest.json">
                 <button slot="activate">Install Firmware</button>
@@ -223,6 +255,17 @@ esp-web-install-button button:focus-visible {
             address (also printed on the serial log at boot) &mdash; then open
             <strong>192.168.71.1</strong> in your browser, or <strong>atm.local</strong>
             if your device resolves mDNS.
+        </p>
+
+        <p class="hint">
+            Stuck on &ldquo;Preparing installation&rdquo; and never showing an error?
+            The chip never entered download mode &mdash; use the BOOT sequence above,
+            or flash from a terminal with <code>esptool</code>, as described in the
+            <a href="docs/firmware/manual-build.html">manual instructions</a>.
+            On Linux, <code>ModemManager</code> may also claim the serial port, and a
+            Flatpak or Snap browser hides the USB IDs the flasher needs in order to
+            pick the right reset sequence &mdash; a distro&#8209;packaged Chrome or
+            Chromium avoids both.
         </p>
     </div>
 

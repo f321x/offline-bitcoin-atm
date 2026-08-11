@@ -61,27 +61,47 @@ jobs:
           ASSET_ESP32S3: firmware-esp32s3-*.bin
         run: |
           set -euo pipefail
+          # Resolve the release ONCE and pin every download to that tag. A bare
+          # `gh release download` re-resolves "latest" on each call, so a release
+          # published mid-run could mix two versions' binaries into one manifest.
+          # The tag is also what `version` reports below.
+          tag=$(gh release view --json tagName -q .tagName)
+          echo "Building the flasher against release $tag"
+
           # Build the manifest from the assets that were ACTUALLY downloaded.
           # It used to be written unconditionally with both chipFamily entries
           # even when the download step logged "No release firmware assets yet",
           # so esp-web-tools resolved a 404 and the Install button dead-ended.
           builds=""
-          if gh release download --pattern "$ASSET_ESP32" --dir /tmp/fw32; then
+          if gh release download "$tag" --pattern "$ASSET_ESP32" --dir /tmp/fw32; then
             cp /tmp/fw32/$ASSET_ESP32 _site/firmware-esp32.bin
             builds='{"chipFamily":"ESP32","parts":[{"path":"firmware-esp32.bin","offset":0}]}'
           fi
-          if gh release download --pattern "$ASSET_ESP32S3" --dir /tmp/fws3; then
+          if gh release download "$tag" --pattern "$ASSET_ESP32S3" --dir /tmp/fws3; then
             cp /tmp/fws3/$ASSET_ESP32S3 _site/firmware-esp32s3.bin
             [ -n "$builds" ] && builds="$builds,"
             builds="$builds"'{"chipFamily":"ESP32-S3","parts":[{"path":"firmware-esp32s3.bin","offset":0}]}'
           fi
           if [ -z "$builds" ]; then
-            echo "::error::No firmware assets found in the latest release for patterns" \
+            echo "::error::No firmware assets found in release $tag for patterns" \
                  "$ASSET_ESP32 / $ASSET_ESP32S3 — refusing to publish a flasher with a dead Install button."
             exit 1
           fi
-          printf '{"name":"Offline Bitcoin ATM","builds":[%s]}\n' "$builds" > _site/manifest.json
+          # new_install_improv_wait_time=0 turns off esp-web-tools' Improv probe.
+          # This firmware speaks no Improv, so the probe could only ever fail —
+          # but before failing it writes RPC frames to the device. On the S3 the
+          # USB-Serial/JTAG RX FIFO is only drained when the app reads stdin,
+          # which it never does, so those bytes stay queued; esptool-js's
+          # `writer.write()` has no timeout, so a full FIFO parks the install on
+          # "Preparing installation" forever instead of reporting a failure.
+          # Disabling the probe also drops its bogus 30 s unhandled rejection.
+          #
+          # `version` is part of the manifest schema: without it the confirm
+          # dialog renders "install Offline Bitcoin ATM undefined".
+          printf '{"name":"Offline Bitcoin ATM","version":"%s","new_install_improv_wait_time":0,"builds":[%s]}\n' \
+            "$tag" "$builds" > _site/manifest.json
           cat _site/manifest.json
+          python3 -c 'import json; json.load(open("_site/manifest.json"))'
 
       - uses: actions/configure-pages@v5
 
