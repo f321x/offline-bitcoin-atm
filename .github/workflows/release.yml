@@ -3,7 +3,13 @@ name: Release
 on:
   push:
     tags:
-      - "*"
+      # Version tags ONLY. This used to be `- "*"`, which fired on any tag at
+      # all: the repo still carries a stray tag literally named `push`, and that
+      # cut a run that would have published a release called "Version push" with
+      # assets named firmware-esp32-push.bin. Pre-release tags (0.2.0-rc1) are
+      # deliberately excluded too — a release cut here is what the web flasher
+      # serves to everyone, so it should never happen by accident.
+      - "[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: write
