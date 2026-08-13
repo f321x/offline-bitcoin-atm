@@ -10,3 +10,13 @@
 # Python bytecode from the companion bot
 __pycache__/
 *.pyc
+
+# Local scratch files
+/.dfout
+/.eg_path.txt
+/.master_input.rs
+/.scratch_df.txt
+/.scratch_master_wifi.rs
+/.scratch_out.txt
+/ff3.log
+/mm.tgz
